@@ -1,11 +1,11 @@
 # CameraViewSynthesis
-# Установка: .venv/bin/pip install -r requirements.txt
-# torch 2.15 PyPI = CUDA 13.x сборка; scatter_min заменён на нативный scatter_reduce (torch_scatter не нужен)
+# Install: .venv/bin/pip install -r requirements.txt && .venv/bin/pip install --no-build-isolation --no-deps -e .
 torch==2.15.0
 torchvision==0.29.2
+torchcodec
 timm
 torchinfo
-mlflow
+tensorboard
 tqdm
 matplotlib
 numpy

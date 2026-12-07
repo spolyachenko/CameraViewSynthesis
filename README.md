@@ -1,18 +1,6 @@
 # Camera View Synthesis
 
-A PyTorch-based camera view synthesis project that reconstructs RGB camera views from sparse LiDAR projections.
-
-The project builds a six-channel input representation from LiDAR data and camera metadata, then uses a custom U-Net to generate a dense RGB image.
-
-## Overview
-
-The model takes a tensor with the following six channels:
-
-1. **RGB sampled image** — RGB values obtained by projecting LiDAR points into camera views and sampling their colors.
-2. **Validity mask** — indicates which image pixels contain a projected LiDAR point.
-3. **Depth map** — inverse depth at valid projected pixels.
-4. **Intensity map** — LiDAR intensity values.
-5. **Additional input channels** — reserved/represented by the six-channel model input configuration.
+A PyTorch-based novel camera view synthesis project that reconstructs dense RGB target camera views from sparse LiDAR point clouds and multi-camera images (`t0`, `t1`).
 
 <p align="center">
   <img src="assets/imgs/Figure_1.png" alt="Camera View Synthesis example 1" width="800">
@@ -26,180 +14,81 @@ The model takes a tensor with the following six channels:
   <img src="assets/imgs/Figure_3.png" alt="Camera View Synthesis example 3" width="800">
 </p>
 
-The current model is instantiated as:
+## Overview
 
-```python
-CustomUNet(depth=4, input_dim=6)
-```
+For each sample, the projection pipeline (`cvs.data.projections`) projects ~3.5M LiDAR points into 12 surrounding input camera views (`t0` and `t1` × 6 cameras) to colorize the point cloud, then re-projects it into the target camera pose to produce a **6-channel `512×512` input tensor**:
 
-and produces a 3-channel RGB output.
+1. **RGB sampled projection** (`ch 0..2`)
+2. **Validity mask** (`ch 3`)
+3. **Inverse depth map** (`ch 4`)
+4. **LiDAR intensity map** (`ch 5`)
 
-## Model
+`CustomUNet(depth=4, input_dim=6)` (`cvs.models.unet`) reconstructs a dense 3-channel RGB image trained with L1 loss.
 
-The model is implemented in `model.py`.
-
-### CustomUNet
-
-The network consists of:
-
-- A 7×7 convolutional input stem.
-- Four contracting stages by default.
-- Residual convolutional blocks.
-- Strided convolutional downsampling.
-- A residual bottleneck.
-- Transposed-convolution upsampling.
-- Skip connections between encoder and decoder stages.
-- A 7×7 convolutional RGB output head.
-
-The residual blocks use:
-
-- Group Normalization
-- GELU activation
-- Two 3×3 convolutions
-- Optional layer scaling
-- DropPath regularization
-- A residual/skip connection
-
-The model expects input tensors shaped approximately as:
+## Project Structure
 
 ```text
-[B, 6, H, W]
+CameraViewSynthesis/
+├── pyproject.toml           # Editable package definition (`cvs`)
+├── src/cvs/
+│   ├── config.py            # Centralized paths and constants
+│   ├── data/                # LiDAR projection backends & dataset/splits
+│   ├── models/              # CustomUNet & checkpoint loading
+│   ├── engine/              # Training/validation loops & inference/visualization
+│   ├── kernels/             # Custom C++/CUDA projection kernels
+│   └── deploy/              # Quantization, ONNX export & TensorRT inference
+├── scripts/
+│   ├── benchmark.py         # Unified inference/train/val benchmark & diffing CLI
+│   ├── train.py             # Training CLI
+│   ├── infer.py             # Inference & visualization CLI
+│   └── preprocess.py        # Cache builder CLI
+├── tests/                   # Unit & numerical-equivalence tests
+├── docs/
+│   └── OPTIMIZATION_LOG.md  # Step-by-step profiling & optimization log
+└── artifacts/               # Git-ignored benchmark JSONs, traces, reference tensors
 ```
 
-For the current test configuration:
+## Setup
 
-```text
-[1, 6, 512, 512]
-```
-
-and produces:
-
-```text
-[1, 3, 512, 512]
-```
-
-## Preprocessing
-
-The preprocessing pipeline is implemented in `preprocessing.py`.
-
-For each sample, `build_lidar_projections()`:
-
-1. Loads the LiDAR point cloud from `input/lidar.npz`.
-2. Loads LiDAR `xyz` coordinates and intensity values.
-3. Loads camera intrinsics and camera-to-world poses from `meta.json`.
-4. Projects LiDAR points into each camera image.
-5. Keeps the closest LiDAR point for each image pixel.
-6. Samples RGB values from the corresponding camera images.
-7. Builds:
-   - RGB LiDAR projection
-   - validity mask
-   - inverse-depth map
-   - intensity map
-8. Concatenates the channels into the model input.
-9. Resizes the resulting tensor to 512×512.
-
-The projection uses the camera matrix:
-
-```text
-P = K @ inverse(c2w)[:3]
-```
-
-and filters points that are outside the camera frustum or behind the camera.
-
-## Dataset Structure
-
-The preprocessing code expects samples to have a structure similar to:
-
-```text
-cv_dataset_small/
-├── train/
-│   └── <sample>/
-│       ├── meta.json
-│       ├── input/
-│       │   ├── lidar.npz
-│       │   ├── t0/
-│       │   │   ├── front.jpg
-│       │   │   ├── left_fwd.jpg
-│       │   │   ├── left_bwd.jpg
-│       │   │   ├── right_fwd.jpg
-│       │   │   ├── right_bwd.jpg
-│       │   │   └── rear.jpg
-│       │   └── t1/
-│       │       └── ...
-│       └── target/
-│           └── <target_camera>.jpg
-└── test/
-    └── <sample>/
-        └── ...
-```
-
-`meta.json` contains camera intrinsics, camera poses, and the target camera name.
-
-## Dependencies
-
-The source code uses the following main Python packages:
-
-```text
-torch
-torchvision
-numpy
-matplotlib
-tqdm
-torch-scatter
-mlflow
-timm
-torchinfo
-```
-
-Install the standard dependencies with:
+Install dependencies and the editable `cvs` package into `.venv`:
 
 ```bash
-pip install torch torchvision numpy matplotlib tqdm mlflow timm torchinfo
+.venv/bin/pip install -r requirements.txt
+.venv/bin/pip install --no-build-isolation --no-deps -e .
 ```
 
-`torch-scatter` should be installed using the version compatible with the installed PyTorch/CUDA version.
+## Usage
 
-## Training
+Run unit and numerical-equivalence tests:
 
-The training code uses:
-
-```python
-torch.optim.Adam
+```bash
+.venv/bin/python -m unittest discover -s tests -v
 ```
 
-with:
+Run the unified benchmark suite (inference stage breakdown, training speed/VRAM, full validation L1):
 
-```text
-learning rate = 0.001
-loss = L1Loss
+```bash
+.venv/bin/python scripts/benchmark.py --mode all --save artifacts/benchmarks/step_00_baseline.json
 ```
 
-The intended training setup uses the generated LiDAR projection tensors as inputs and RGB camera images as targets.
+Compare a new run against the baseline:
 
-MLflow is used for experiment tracking and logging training/validation losses.
-
-A checkpoint is saved as:
-
-```text
-best_model.pt
+```bash
+.venv/bin/python scripts/benchmark.py --mode inference --compare artifacts/benchmarks/step_00_baseline.json
 ```
 
-when a new best validation loss is obtained.
+Capture an Nsight Systems trace:
 
-## Cached Preprocessing
-
-The code contains support for caching preprocessed tensors in:
-
-```text
-Cached_images/
+```bash
+nsys profile -o artifacts/traces/step_00_baseline --force-overwrite true \
+  .venv/bin/python scripts/benchmark.py --mode inference --num-samples 3 --warmup-samples 1 --nvtx
 ```
 
-Cached tensors are stored per sample and camera/timestamp, using filenames such as:
+Train or run inference:
 
-```text
-front_t0.pt
-front_t1.pt
-<target_camera>_target.pt
+```bash
+.venv/bin/python scripts/train.py --epochs 30 --batch-size 1
+.venv/bin/python scripts/infer.py --split train --limit 3
 ```
 
-The caching/training section is currently disabled/commented out in `preprocessing.py` and can be enabled when needed.
+See [docs/OPTIMIZATION_LOG.md](docs/OPTIMIZATION_LOG.md) for detailed profiling breakdowns and optimization progress.

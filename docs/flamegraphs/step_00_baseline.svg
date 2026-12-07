@@ -1,0 +1,85 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="248" viewBox="0 0 1000 248" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">
+<rect width="1000" height="248" fill="#141418" rx="6"/>
+<text x="16" y="28" fill="#f0f0f5" font-size="14" font-weight="600">Inference Flamegraph — backend=baseline (mean 1378.06 ms, p95 2343.96 ms)</text>
+<g>
+<title>Inference Total: 1378.06 ms (100.0%)</title>
+<rect x="16.00" y="106" width="968.00" height="28" fill="#d95f02" stroke="#141418" stroke-width="1" rx="2"/>
+<text x="21.00" y="124" fill="#111111" font-size="11.5" font-weight="600">Inference Total (1378.1 ms, 100.0%)</text>
+</g>
+<g>
+<title>Preproc: 1268.40 ms (92.0%)</title>
+<rect x="16.00" y="76" width="890.97" height="28" fill="#e66101" stroke="#141418" stroke-width="1" rx="2"/>
+<text x="21.00" y="94" fill="#111111" font-size="11.5" font-weight="600">Preproc (1268.4 ms, 92.0%)</text>
+</g>
+<g>
+<title>Forward: 109.66 ms (8.0%)</title>
+<rect x="906.97" y="76" width="77.03" height="28" fill="#3182bd" stroke="#141418" stroke-width="1" rx="2"/>
+<text x="911.97" y="94" fill="#111111" font-size="11.5" font-weight="600">Forward</text>
+</g>
+<g>
+<title>load_npz: 643.84 ms (46.7%)</title>
+<rect x="16.00" y="46" width="452.26" height="28" fill="#f03b20" stroke="#141418" stroke-width="1" rx="2"/>
+<text x="21.00" y="64" fill="#111111" font-size="11.5" font-weight="600">load_npz (643.8 ms, 46.7%)</text>
+</g>
+<g>
+<title>h2d_lidar: 240.07 ms (17.4%)</title>
+<rect x="468.26" y="46" width="168.64" height="28" fill="#fd8d3c" stroke="#141418" stroke-width="1" rx="2"/>
+<text x="473.26" y="64" fill="#111111" font-size="11.5" font-weight="600">h2d_lidar (17.4%)</text>
+</g>
+<g>
+<title>depth_maps: 129.23 ms (9.4%)</title>
+<rect x="636.90" y="46" width="90.78" height="28" fill="#fe9929" stroke="#141418" stroke-width="1" rx="2"/>
+<text x="641.90" y="64" fill="#111111" font-size="11.5" font-weight="600">depth_maps</text>
+</g>
+<g>
+<title>project_batch: 126.10 ms (9.2%)</title>
+<rect x="727.67" y="46" width="88.58" height="28" fill="#feb24c" stroke="#141418" stroke-width="1" rx="2"/>
+<text x="732.67" y="64" fill="#111111" font-size="11.5" font-weight="600">project_ba…</text>
+</g>
+<g>
+<title>color_assign: 47.27 ms (3.4%)</title>
+<rect x="816.25" y="46" width="33.20" height="28" fill="#fed976" stroke="#141418" stroke-width="1" rx="2"/>
+</g>
+<g>
+<title>decode_images: 45.74 ms (3.3%)</title>
+<rect x="849.46" y="46" width="32.13" height="28" fill="#fc4e2a" stroke="#141418" stroke-width="1" rx="2"/>
+</g>
+<g>
+<title>project_target: 15.70 ms (1.1%)</title>
+<rect x="881.59" y="46" width="11.03" height="28" fill="#e31a1c" stroke="#141418" stroke-width="1" rx="2"/>
+</g>
+<g>
+<title>construct_target: 5.65 ms (0.4%)</title>
+<rect x="892.62" y="46" width="3.97" height="28" fill="#ffeda0" stroke="#141418" stroke-width="1" rx="2"/>
+</g>
+<g>
+<title>load_meta: 2.12 ms (0.2%)</title>
+<rect x="896.59" y="46" width="1.49" height="28" fill="#bd0026" stroke="#141418" stroke-width="1" rx="2"/>
+</g>
+<g>
+<title>other/overhead: 12.66 ms (0.9%)</title>
+<rect x="898.08" y="46" width="8.90" height="28" fill="#bdbdbd" stroke="#141418" stroke-width="1" rx="2"/>
+</g>
+<rect x="16.0" y="148" width="11" height="11" fill="#f03b20" rx="2"/>
+<text x="32.0" y="158" fill="#d0d0dc" font-size="11.5">load_npz: 643.84 ms (46.7%)</text>
+<rect x="338.7" y="148" width="11" height="11" fill="#fd8d3c" rx="2"/>
+<text x="354.7" y="158" fill="#d0d0dc" font-size="11.5">h2d_lidar: 240.07 ms (17.4%)</text>
+<rect x="661.3" y="148" width="11" height="11" fill="#fe9929" rx="2"/>
+<text x="677.3" y="158" fill="#d0d0dc" font-size="11.5">depth_maps: 129.23 ms (9.4%)</text>
+<rect x="16.0" y="168" width="11" height="11" fill="#feb24c" rx="2"/>
+<text x="32.0" y="178" fill="#d0d0dc" font-size="11.5">project_batch: 126.10 ms (9.2%)</text>
+<rect x="338.7" y="168" width="11" height="11" fill="#fed976" rx="2"/>
+<text x="354.7" y="178" fill="#d0d0dc" font-size="11.5">color_assign: 47.27 ms (3.4%)</text>
+<rect x="661.3" y="168" width="11" height="11" fill="#fc4e2a" rx="2"/>
+<text x="677.3" y="178" fill="#d0d0dc" font-size="11.5">decode_images: 45.74 ms (3.3%)</text>
+<rect x="16.0" y="188" width="11" height="11" fill="#e31a1c" rx="2"/>
+<text x="32.0" y="198" fill="#d0d0dc" font-size="11.5">project_target: 15.70 ms (1.1%)</text>
+<rect x="338.7" y="188" width="11" height="11" fill="#ffeda0" rx="2"/>
+<text x="354.7" y="198" fill="#d0d0dc" font-size="11.5">construct_target: 5.65 ms (0.4%)</text>
+<rect x="661.3" y="188" width="11" height="11" fill="#bd0026" rx="2"/>
+<text x="677.3" y="198" fill="#d0d0dc" font-size="11.5">load_meta: 2.12 ms (0.2%)</text>
+<rect x="16.0" y="208" width="11" height="11" fill="#bdbdbd" rx="2"/>
+<text x="32.0" y="218" fill="#d0d0dc" font-size="11.5">other/overhead: 12.66 ms (0.9%)</text>
+<rect x="338.7" y="208" width="11" height="11" fill="#3182bd" rx="2"/>
+<text x="354.7" y="218" fill="#d0d0dc" font-size="11.5">Forward: 109.66 ms (8.0%)</text>
+</svg>
