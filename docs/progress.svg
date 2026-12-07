@@ -18,177 +18,177 @@
 <line x1="72" y1="58.0" x2="790" y2="58.0" stroke="#252530" stroke-width="1"/>
 <text x="62" y="62.0" fill="#9a9aae" font-size="11" text-anchor="end">1400 ms</text>
 <g>
-<title>Step 0: Baseline — Forward: 109.66 ms</title>
+<title>0: Baseline — Forward: 109.66 ms</title>
 <rect x="113.8" y="352.9" width="96.0" height="25.1" fill="#3182bd" stroke="#141418" stroke-width="0.8"/>
 </g>
 <g>
-<title>Step 0: Baseline — other/overhead: 12.66 ms</title>
+<title>0: Baseline — other/overhead: 12.66 ms</title>
 <rect x="113.8" y="350.0" width="96.0" height="2.9" fill="#8c8c96" stroke="#141418" stroke-width="0.8"/>
 </g>
 <g>
-<title>Step 0: Baseline — construct_view: 5.65 ms</title>
+<title>0: Baseline — construct_view: 5.65 ms</title>
 <rect x="113.8" y="348.7" width="96.0" height="1.3" fill="#e31a1c" stroke="#141418" stroke-width="0.8"/>
 </g>
 <g>
-<title>Step 0: Baseline — assign_colors: 47.27 ms</title>
+<title>0: Baseline — assign_colors: 47.27 ms</title>
 <rect x="113.8" y="337.9" width="96.0" height="10.8" fill="#fed976" stroke="#141418" stroke-width="0.8"/>
 </g>
 <g>
-<title>Step 0: Baseline — decode_images: 45.74 ms</title>
+<title>0: Baseline — decode_images: 45.74 ms</title>
 <rect x="113.8" y="327.5" width="96.0" height="10.5" fill="#fc4e2a" stroke="#141418" stroke-width="0.8"/>
 </g>
 <g>
-<title>Step 0: Baseline — depth_maps: 129.23 ms</title>
+<title>0: Baseline — depth_maps: 129.23 ms</title>
 <rect x="113.8" y="298.0" width="96.0" height="29.5" fill="#fe9929" stroke="#141418" stroke-width="0.8"/>
 </g>
 <g>
-<title>Step 0: Baseline — project: 141.80 ms</title>
+<title>0: Baseline — project: 141.80 ms</title>
 <rect x="113.8" y="265.5" width="96.0" height="32.4" fill="#feb24c" stroke="#141418" stroke-width="0.8"/>
 </g>
 <g>
-<title>Step 0: Baseline — load_meta: 2.12 ms</title>
+<title>0: Baseline — load_meta: 2.12 ms</title>
 <rect x="113.8" y="265.1" width="96.0" height="1.0" fill="#bd0026" stroke="#141418" stroke-width="0.8"/>
 </g>
 <g>
-<title>Step 0: Baseline — h2d_lidar: 240.07 ms</title>
+<title>0: Baseline — h2d_lidar: 240.07 ms</title>
 <rect x="113.8" y="210.2" width="96.0" height="54.9" fill="#fd8d3c" stroke="#141418" stroke-width="0.8"/>
 </g>
 <g>
-<title>Step 0: Baseline — load_lidar: 643.84 ms</title>
+<title>0: Baseline — load_lidar: 643.84 ms</title>
 <rect x="113.8" y="63.0" width="96.0" height="147.2" fill="#f03b20" stroke="#141418" stroke-width="0.8"/>
 </g>
 <text x="161.8" y="55.0" fill="#f0f0f5" font-size="11.5" font-weight="600" text-anchor="middle">1378 ms</text>
-<text x="161.8" y="398" fill="#e2e2ec" font-size="11.5" font-weight="600" text-anchor="middle">Step 0</text>
+<text x="161.8" y="398" fill="#e2e2ec" font-size="11.5" font-weight="600" text-anchor="middle">0</text>
 <text x="161.8" y="414" fill="#9a9aae" font-size="10.5" text-anchor="middle">Baseline</text>
 <g>
-<title>Step 1.1: lidar.npy — Forward: 110.61 ms</title>
-<rect x="293.2" y="352.7" width="96.0" height="25.3" fill="#3182bd" stroke="#141418" stroke-width="0.8"/>
+<title>1.1: LiDAR I/O — Forward: 113.15 ms</title>
+<rect x="293.2" y="352.1" width="96.0" height="25.9" fill="#3182bd" stroke="#141418" stroke-width="0.8"/>
 </g>
 <g>
-<title>Step 1.1: lidar.npy — other/overhead: 109.98 ms</title>
-<rect x="293.2" y="327.6" width="96.0" height="25.1" fill="#8c8c96" stroke="#141418" stroke-width="0.8"/>
+<title>1.1: LiDAR I/O — other/overhead: 24.63 ms</title>
+<rect x="293.2" y="346.5" width="96.0" height="5.6" fill="#8c8c96" stroke="#141418" stroke-width="0.8"/>
 </g>
 <g>
-<title>Step 1.1: lidar.npy — construct_view: 5.82 ms</title>
-<rect x="293.2" y="326.3" width="96.0" height="1.3" fill="#e31a1c" stroke="#141418" stroke-width="0.8"/>
+<title>1.1: LiDAR I/O — construct_view: 5.67 ms</title>
+<rect x="293.2" y="345.2" width="96.0" height="1.3" fill="#e31a1c" stroke="#141418" stroke-width="0.8"/>
 </g>
 <g>
-<title>Step 1.1: lidar.npy — assign_colors: 48.70 ms</title>
-<rect x="293.2" y="315.1" width="96.0" height="11.1" fill="#fed976" stroke="#141418" stroke-width="0.8"/>
+<title>1.1: LiDAR I/O — assign_colors: 47.41 ms</title>
+<rect x="293.2" y="334.4" width="96.0" height="10.8" fill="#fed976" stroke="#141418" stroke-width="0.8"/>
 </g>
 <g>
-<title>Step 1.1: lidar.npy — decode_images: 39.31 ms</title>
-<rect x="293.2" y="306.1" width="96.0" height="9.0" fill="#fc4e2a" stroke="#141418" stroke-width="0.8"/>
+<title>1.1: LiDAR I/O — decode_images: 35.65 ms</title>
+<rect x="293.2" y="326.2" width="96.0" height="8.1" fill="#fc4e2a" stroke="#141418" stroke-width="0.8"/>
 </g>
 <g>
-<title>Step 1.1: lidar.npy — depth_maps: 140.31 ms</title>
-<rect x="293.2" y="274.1" width="96.0" height="32.1" fill="#fe9929" stroke="#141418" stroke-width="0.8"/>
+<title>1.1: LiDAR I/O — depth_maps: 138.07 ms</title>
+<rect x="293.2" y="294.7" width="96.0" height="31.6" fill="#fe9929" stroke="#141418" stroke-width="0.8"/>
 </g>
 <g>
-<title>Step 1.1: lidar.npy — project: 84.13 ms</title>
-<rect x="293.2" y="254.8" width="96.0" height="19.2" fill="#feb24c" stroke="#141418" stroke-width="0.8"/>
+<title>1.1: LiDAR I/O — project: 83.94 ms</title>
+<rect x="293.2" y="275.5" width="96.0" height="19.2" fill="#feb24c" stroke="#141418" stroke-width="0.8"/>
 </g>
 <g>
-<title>Step 1.1: lidar.npy — load_meta: 0.73 ms</title>
-<rect x="293.2" y="254.7" width="96.0" height="1.0" fill="#bd0026" stroke="#141418" stroke-width="0.8"/>
+<title>1.1: LiDAR I/O — load_meta: 0.72 ms</title>
+<rect x="293.2" y="275.3" width="96.0" height="1.0" fill="#bd0026" stroke="#141418" stroke-width="0.8"/>
 </g>
 <g>
-<title>Step 1.1: lidar.npy — h2d_lidar: 238.83 ms</title>
-<rect x="293.2" y="200.1" width="96.0" height="54.6" fill="#fd8d3c" stroke="#141418" stroke-width="0.8"/>
+<title>1.1: LiDAR I/O — h2d_lidar: 39.61 ms</title>
+<rect x="293.2" y="266.3" width="96.0" height="9.1" fill="#fd8d3c" stroke="#141418" stroke-width="0.8"/>
 </g>
 <g>
-<title>Step 1.1: lidar.npy — load_lidar: 43.80 ms</title>
-<rect x="293.2" y="190.1" width="96.0" height="10.0" fill="#f03b20" stroke="#141418" stroke-width="0.8"/>
+<title>1.1: LiDAR I/O — load_lidar: 1.73 ms</title>
+<rect x="293.2" y="265.9" width="96.0" height="1.0" fill="#f03b20" stroke="#141418" stroke-width="0.8"/>
 </g>
-<text x="341.2" y="182.1" fill="#f0f0f5" font-size="11.5" font-weight="600" text-anchor="middle">822 ms (1.68x)</text>
-<text x="341.2" y="398" fill="#e2e2ec" font-size="11.5" font-weight="600" text-anchor="middle">Step 1.1</text>
-<text x="341.2" y="414" fill="#9a9aae" font-size="10.5" text-anchor="middle">lidar.npy</text>
+<text x="341.2" y="257.9" fill="#f0f0f5" font-size="11.5" font-weight="600" text-anchor="middle">491 ms (2.81x)</text>
+<text x="341.2" y="398" fill="#e2e2ec" font-size="11.5" font-weight="600" text-anchor="middle">1.1</text>
+<text x="341.2" y="414" fill="#9a9aae" font-size="10.5" text-anchor="middle">LiDAR I/O</text>
 <g>
-<title>Step 1.2: GPU H2D — Forward: 112.16 ms</title>
-<rect x="472.8" y="352.4" width="96.0" height="25.6" fill="#3182bd" stroke="#141418" stroke-width="0.8"/>
-</g>
-<g>
-<title>Step 1.2: GPU H2D — other/overhead: 42.70 ms</title>
-<rect x="472.8" y="342.6" width="96.0" height="9.8" fill="#8c8c96" stroke="#141418" stroke-width="0.8"/>
+<title>1.2: Image Pipe — Forward: 113.20 ms</title>
+<rect x="472.8" y="352.1" width="96.0" height="25.9" fill="#3182bd" stroke="#141418" stroke-width="0.8"/>
 </g>
 <g>
-<title>Step 1.2: GPU H2D — construct_view: 5.61 ms</title>
-<rect x="472.8" y="341.3" width="96.0" height="1.3" fill="#e31a1c" stroke="#141418" stroke-width="0.8"/>
+<title>1.2: Image Pipe — other/overhead: 43.86 ms</title>
+<rect x="472.8" y="342.1" width="96.0" height="10.0" fill="#8c8c96" stroke="#141418" stroke-width="0.8"/>
 </g>
 <g>
-<title>Step 1.2: GPU H2D — assign_colors: 47.04 ms</title>
-<rect x="472.8" y="330.6" width="96.0" height="10.8" fill="#fed976" stroke="#141418" stroke-width="0.8"/>
+<title>1.2: Image Pipe — construct_view: 5.68 ms</title>
+<rect x="472.8" y="340.8" width="96.0" height="1.3" fill="#e31a1c" stroke="#141418" stroke-width="0.8"/>
 </g>
 <g>
-<title>Step 1.2: GPU H2D — decode_images: 35.55 ms</title>
-<rect x="472.8" y="322.4" width="96.0" height="8.1" fill="#fc4e2a" stroke="#141418" stroke-width="0.8"/>
+<title>1.2: Image Pipe — assign_colors: 23.85 ms</title>
+<rect x="472.8" y="335.4" width="96.0" height="5.5" fill="#fed976" stroke="#141418" stroke-width="0.8"/>
 </g>
 <g>
-<title>Step 1.2: GPU H2D — depth_maps: 134.49 ms</title>
-<rect x="472.8" y="291.7" width="96.0" height="30.7" fill="#fe9929" stroke="#141418" stroke-width="0.8"/>
+<title>1.2: Image Pipe — decode_images: 6.54 ms</title>
+<rect x="472.8" y="333.9" width="96.0" height="1.5" fill="#fc4e2a" stroke="#141418" stroke-width="0.8"/>
 </g>
 <g>
-<title>Step 1.2: GPU H2D — project: 83.61 ms</title>
-<rect x="472.8" y="272.6" width="96.0" height="19.1" fill="#feb24c" stroke="#141418" stroke-width="0.8"/>
+<title>1.2: Image Pipe — depth_maps: 139.55 ms</title>
+<rect x="472.8" y="302.0" width="96.0" height="31.9" fill="#fe9929" stroke="#141418" stroke-width="0.8"/>
 </g>
 <g>
-<title>Step 1.2: GPU H2D — load_meta: 0.82 ms</title>
-<rect x="472.8" y="272.4" width="96.0" height="1.0" fill="#bd0026" stroke="#141418" stroke-width="0.8"/>
+<title>1.2: Image Pipe — project: 84.91 ms</title>
+<rect x="472.8" y="282.6" width="96.0" height="19.4" fill="#feb24c" stroke="#141418" stroke-width="0.8"/>
 </g>
 <g>
-<title>Step 1.2: GPU H2D — h2d_lidar: 35.61 ms</title>
-<rect x="472.8" y="264.3" width="96.0" height="8.1" fill="#fd8d3c" stroke="#141418" stroke-width="0.8"/>
+<title>1.2: Image Pipe — load_meta: 0.68 ms</title>
+<rect x="472.8" y="282.4" width="96.0" height="1.0" fill="#bd0026" stroke="#141418" stroke-width="0.8"/>
 </g>
 <g>
-<title>Step 1.2: GPU H2D — load_lidar: 35.01 ms</title>
-<rect x="472.8" y="256.3" width="96.0" height="8.0" fill="#f03b20" stroke="#141418" stroke-width="0.8"/>
-</g>
-<text x="520.8" y="248.3" fill="#f0f0f5" font-size="11.5" font-weight="600" text-anchor="middle">533 ms (2.59x)</text>
-<text x="520.8" y="398" fill="#e2e2ec" font-size="11.5" font-weight="600" text-anchor="middle">Step 1.2</text>
-<text x="520.8" y="414" fill="#9a9aae" font-size="10.5" text-anchor="middle">GPU H2D</text>
-<g>
-<title>Step 1.3: mmap — Forward: 113.15 ms</title>
-<rect x="652.2" y="352.1" width="96.0" height="25.9" fill="#3182bd" stroke="#141418" stroke-width="0.8"/>
+<title>1.2: Image Pipe — h2d_lidar: 42.35 ms</title>
+<rect x="472.8" y="272.7" width="96.0" height="9.7" fill="#fd8d3c" stroke="#141418" stroke-width="0.8"/>
 </g>
 <g>
-<title>Step 1.3: mmap — other/overhead: 24.63 ms</title>
-<rect x="652.2" y="346.5" width="96.0" height="5.6" fill="#8c8c96" stroke="#141418" stroke-width="0.8"/>
+<title>1.2: Image Pipe — load_lidar: 6.69 ms</title>
+<rect x="472.8" y="271.2" width="96.0" height="1.5" fill="#f03b20" stroke="#141418" stroke-width="0.8"/>
+</g>
+<text x="520.8" y="263.2" fill="#f0f0f5" font-size="11.5" font-weight="600" text-anchor="middle">467 ms (2.95x)</text>
+<text x="520.8" y="398" fill="#e2e2ec" font-size="11.5" font-weight="600" text-anchor="middle">1.2</text>
+<text x="520.8" y="414" fill="#9a9aae" font-size="10.5" text-anchor="middle">Image Pipe</text>
+<g>
+<title>1.3: PyTorch GPU — Forward: 108.45 ms</title>
+<rect x="652.2" y="353.2" width="96.0" height="24.8" fill="#3182bd" stroke="#141418" stroke-width="0.8"/>
 </g>
 <g>
-<title>Step 1.3: mmap — construct_view: 5.67 ms</title>
-<rect x="652.2" y="345.2" width="96.0" height="1.3" fill="#e31a1c" stroke="#141418" stroke-width="0.8"/>
+<title>1.3: PyTorch GPU — other/overhead: 2.02 ms</title>
+<rect x="652.2" y="352.8" width="96.0" height="1.0" fill="#8c8c96" stroke="#141418" stroke-width="0.8"/>
 </g>
 <g>
-<title>Step 1.3: mmap — assign_colors: 47.41 ms</title>
-<rect x="652.2" y="334.4" width="96.0" height="10.8" fill="#fed976" stroke="#141418" stroke-width="0.8"/>
+<title>1.3: PyTorch GPU — construct_view: 1.31 ms</title>
+<rect x="652.2" y="352.5" width="96.0" height="1.0" fill="#e31a1c" stroke="#141418" stroke-width="0.8"/>
 </g>
 <g>
-<title>Step 1.3: mmap — decode_images: 35.65 ms</title>
-<rect x="652.2" y="326.2" width="96.0" height="8.1" fill="#fc4e2a" stroke="#141418" stroke-width="0.8"/>
+<title>1.3: PyTorch GPU — assign_colors: 16.19 ms</title>
+<rect x="652.2" y="348.7" width="96.0" height="3.7" fill="#fed976" stroke="#141418" stroke-width="0.8"/>
 </g>
 <g>
-<title>Step 1.3: mmap — depth_maps: 138.07 ms</title>
-<rect x="652.2" y="294.7" width="96.0" height="31.6" fill="#fe9929" stroke="#141418" stroke-width="0.8"/>
+<title>1.3: PyTorch GPU — decode_images: 0.32 ms</title>
+<rect x="652.2" y="348.7" width="96.0" height="1.0" fill="#fc4e2a" stroke="#141418" stroke-width="0.8"/>
 </g>
 <g>
-<title>Step 1.3: mmap — project: 83.94 ms</title>
-<rect x="652.2" y="275.5" width="96.0" height="19.2" fill="#feb24c" stroke="#141418" stroke-width="0.8"/>
+<title>1.3: PyTorch GPU — depth_maps: 70.38 ms</title>
+<rect x="652.2" y="332.6" width="96.0" height="16.1" fill="#fe9929" stroke="#141418" stroke-width="0.8"/>
 </g>
 <g>
-<title>Step 1.3: mmap — load_meta: 0.72 ms</title>
-<rect x="652.2" y="275.3" width="96.0" height="1.0" fill="#bd0026" stroke="#141418" stroke-width="0.8"/>
+<title>1.3: PyTorch GPU — project: 36.46 ms</title>
+<rect x="652.2" y="324.3" width="96.0" height="8.3" fill="#feb24c" stroke="#141418" stroke-width="0.8"/>
 </g>
 <g>
-<title>Step 1.3: mmap — h2d_lidar: 39.61 ms</title>
-<rect x="652.2" y="266.3" width="96.0" height="9.1" fill="#fd8d3c" stroke="#141418" stroke-width="0.8"/>
+<title>1.3: PyTorch GPU — load_meta: 0.62 ms</title>
+<rect x="652.2" y="324.1" width="96.0" height="1.0" fill="#bd0026" stroke="#141418" stroke-width="0.8"/>
 </g>
 <g>
-<title>Step 1.3: mmap — load_lidar: 1.73 ms</title>
-<rect x="652.2" y="265.9" width="96.0" height="1.0" fill="#f03b20" stroke="#141418" stroke-width="0.8"/>
+<title>1.3: PyTorch GPU — h2d_lidar: 31.47 ms</title>
+<rect x="652.2" y="316.9" width="96.0" height="7.2" fill="#fd8d3c" stroke="#141418" stroke-width="0.8"/>
 </g>
-<text x="700.2" y="257.9" fill="#f0f0f5" font-size="11.5" font-weight="600" text-anchor="middle">491 ms (2.81x)</text>
-<text x="700.2" y="398" fill="#e2e2ec" font-size="11.5" font-weight="600" text-anchor="middle">Step 1.3</text>
-<text x="700.2" y="414" fill="#9a9aae" font-size="10.5" text-anchor="middle">mmap</text>
+<g>
+<title>1.3: PyTorch GPU — load_lidar: 10.56 ms</title>
+<rect x="652.2" y="314.5" width="96.0" height="2.4" fill="#f03b20" stroke="#141418" stroke-width="0.8"/>
+</g>
+<text x="700.2" y="306.5" fill="#f0f0f5" font-size="11.5" font-weight="600" text-anchor="middle">278 ms (4.96x)</text>
+<text x="700.2" y="398" fill="#e2e2ec" font-size="11.5" font-weight="600" text-anchor="middle">1.3</text>
+<text x="700.2" y="414" fill="#9a9aae" font-size="10.5" text-anchor="middle">PyTorch GPU</text>
 <rect x="812" y="56" width="12" height="12" fill="#f03b20" rx="2"/>
 <text x="830" y="66" fill="#d8d8e6" font-size="11.5">load_lidar</text>
 <rect x="812" y="80" width="12" height="12" fill="#fd8d3c" rx="2"/>

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 import html
 from itertools import islice
@@ -70,6 +71,7 @@ def _profile_preproc_stages(
     device: torch.device,
     transforms: nn.Sequential,
     lidar_cache_dir: Path | None = CACHE_DIR,
+    executor: ThreadPoolExecutor | None = None,
 ) -> dict[str, float]:
     """Run one sample and measure each canonical preprocessing stage in ms."""
     stages: dict[str, float] = {k: 0.0 for k in STAGE_COLORS if k != "other/overhead"}
@@ -78,55 +80,73 @@ def _profile_preproc_stages(
         if device.type == "cuda":
             torch.cuda.synchronize(device)
 
-    sync(); t0 = time.perf_counter()
-    arr_a, arr_b = read_lidar(sample_path, cache_dir=lidar_cache_dir)
-    sync(); stages["load_lidar"] += (time.perf_counter() - t0) * 1000.0
-
-    t0 = time.perf_counter()
-    points, intensity, colors = lidar_to_device(arr_a, arr_b, device)
-    sync(); stages["h2d_lidar"] += (time.perf_counter() - t0) * 1000.0
-    n_points = points.size(0)
-
-    t0 = time.perf_counter()
-    meta = load_meta(sample_path)
-    stages["load_meta"] += (time.perf_counter() - t0) * 1000.0
-    trg_cam: str = meta["target_camera"]
-
-    for ts in ("t0", "t1"):
-        sync(); t0 = time.perf_counter()
-        z, x, y = project_batch(points, meta, ts, list(CAMERA_NAMES), device)
-        sync(); stages["project"] += (time.perf_counter() - t0) * 1000.0
-
-        for b, cam in enumerate(CAMERA_NAMES):
-            intr = meta["intrinsics"][cam]
-            t0 = time.perf_counter()
-            _, used_point_ids, is_valid_pixel = build_depth_map(
-                z[b], x[b], y[b], intr["width"], intr["height"], n_points, device
+    owns_pool = executor is None
+    pool = ThreadPoolExecutor(max_workers=6) if owns_pool else executor
+    try:
+        t0 = time.perf_counter()
+        img_futures = {
+            (ts, cam): pool.submit(
+                decode_camera_image, sample_path / "input" / ts / f"{cam}.jpg"
             )
-            sync(); stages["depth_maps"] += (time.perf_counter() - t0) * 1000.0
+            for ts in ("t0", "t1")
+            for cam in CAMERA_NAMES
+        }
+        stages["decode_images"] += (time.perf_counter() - t0) * 1000.0
 
-            t0 = time.perf_counter()
-            img_cpu = decode_camera_image(sample_path / "input" / ts / f"{cam}.jpg")
-            stages["decode_images"] += (time.perf_counter() - t0) * 1000.0
+        sync(); t0 = time.perf_counter()
+        xyz_np, intensity_np, is_soa = read_lidar(sample_path, cache_dir=lidar_cache_dir)
+        sync(); stages["load_lidar"] += (time.perf_counter() - t0) * 1000.0
 
-            t0 = time.perf_counter()
-            assign_colors(colors, img_cpu, used_point_ids, is_valid_pixel, device)
-            sync(); stages["assign_colors"] += (time.perf_counter() - t0) * 1000.0
+        t0 = time.perf_counter()
+        xyz_T, intensity, colors = lidar_to_device(xyz_np, intensity_np, is_soa, device)
+        sync(); stages["h2d_lidar"] += (time.perf_counter() - t0) * 1000.0
+        n_points = xyz_T.size(1)
+
+        t0 = time.perf_counter()
+        meta = load_meta(sample_path)
+        stages["load_meta"] += (time.perf_counter() - t0) * 1000.0
+        trg_cam: str = meta["target_camera"]
+
+        for ts in ("t0", "t1"):
+            sync(); t0 = time.perf_counter()
+            z, x, y = project_batch(xyz_T, meta, ts, list(CAMERA_NAMES), device)
+            sync(); stages["project"] += (time.perf_counter() - t0) * 1000.0
+
+            for b, cam in enumerate(CAMERA_NAMES):
+                intr = meta["intrinsics"][cam]
+                t0 = time.perf_counter()
+                _, used_point_ids, valid_pixels = build_depth_map(
+                    z[b], x[b], y[b], intr["width"], intr["height"], n_points, device
+                )
+                sync(); stages["depth_maps"] += (time.perf_counter() - t0) * 1000.0
+
+                t0 = time.perf_counter()
+                img_cpu = img_futures[(ts, cam)].result()
+                stages["decode_images"] += (time.perf_counter() - t0) * 1000.0
+
+                t0 = time.perf_counter()
+                assign_colors(colors, img_cpu, used_point_ids, valid_pixels, device)
+                sync(); stages["assign_colors"] += (time.perf_counter() - t0) * 1000.0
+            del z, x, y
+    finally:
+        if owns_pool:
+            pool.shutdown(wait=True)
 
     t0 = time.perf_counter()
-    z, x, y = project_batch(points, meta, "target", [trg_cam], device)
+    z, x, y = project_batch(xyz_T, meta, "target", [trg_cam], device)
     sync(); stages["project"] += (time.perf_counter() - t0) * 1000.0
 
     intr = meta["intrinsics"][trg_cam]
     t0 = time.perf_counter()
-    depth_map, used_point_ids, is_valid_pixel = build_depth_map(
+    depth_map, used_point_ids, valid_pixels = build_depth_map(
         z[0], x[0], y[0], intr["width"], intr["height"], n_points, device
     )
     sync(); stages["depth_maps"] += (time.perf_counter() - t0) * 1000.0
+    del z, x, y
 
     t0 = time.perf_counter()
     _ = construct_view(
-        trg_cam, meta, colors, intensity, depth_map, used_point_ids, is_valid_pixel, transforms, device
+        trg_cam, meta, colors, intensity, depth_map, used_point_ids, valid_pixels, transforms, device
     )
     sync(); stages["construct_view"] += (time.perf_counter() - t0) * 1000.0
     return stages
@@ -196,64 +216,67 @@ def benchmark_inference(
         f"warmup={warmup_samples}, samples={num_samples}) ==="
     )
 
-    with torch.no_grad():
-        for i in range(warmup_samples):
-            sample = samples[i % len(samples)]
-            x = build_lidar_projections(sample, device, transforms)
-            assert x is not None
-            _ = model(x.unsqueeze(0))
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        with torch.no_grad():
+            for i in range(warmup_samples):
+                sample = samples[i % len(samples)]
+                x = build_lidar_projections(sample, device, transforms, executor=pool)
+                assert x is not None
+                _ = model(x.unsqueeze(0))
 
-    if device.type == "cuda":
-        torch.cuda.synchronize(device)
-        torch.cuda.reset_peak_memory_stats(device)
+        if device.type == "cuda":
+            torch.cuda.synchronize(device)
+            torch.cuda.reset_peak_memory_stats(device)
 
-    preproc_ms: list[float] = []
-    forward_ms: list[float] = []
-    total_ms: list[float] = []
-    stage_totals: dict[str, list[float]] = {}
+        preproc_ms: list[float] = []
+        forward_ms: list[float] = []
+        total_ms: list[float] = []
+        stage_totals: dict[str, list[float]] = {}
 
-    with torch.no_grad():
-        for i in range(num_samples):
-            sample = samples[i % len(samples)]
+        with torch.no_grad():
+            for i in range(num_samples):
+                sample = samples[i % len(samples)]
 
-            if nvtx and device.type == "cuda":
-                torch.cuda.nvtx.range_push(f"sample_{i}")
+                if nvtx and device.type == "cuda":
+                    torch.cuda.nvtx.range_push(f"sample_{i}")
 
-            if device.type == "cuda":
-                torch.cuda.synchronize(device)
-            t0 = time.perf_counter()
+                if device.type == "cuda":
+                    torch.cuda.synchronize(device)
+                t0 = time.perf_counter()
 
-            x = build_lidar_projections(sample, device, transforms)
-            assert x is not None
+                x = build_lidar_projections(sample, device, transforms, executor=pool)
+                assert x is not None
 
-            if device.type == "cuda":
-                torch.cuda.synchronize(device)
-            t1 = time.perf_counter()
+                if device.type == "cuda":
+                    torch.cuda.synchronize(device)
+                t1 = time.perf_counter()
 
-            if nvtx and device.type == "cuda":
-                torch.cuda.nvtx.range_push("model_forward")
-            _ = model(x.unsqueeze(0))
-            if nvtx and device.type == "cuda":
-                torch.cuda.nvtx.range_pop()
+                if nvtx and device.type == "cuda":
+                    torch.cuda.nvtx.range_push("model_forward")
+                _ = model(x.unsqueeze(0))
+                if nvtx and device.type == "cuda":
+                    torch.cuda.nvtx.range_pop()
 
-            if device.type == "cuda":
-                torch.cuda.synchronize(device)
-            t2 = time.perf_counter()
+                if device.type == "cuda":
+                    torch.cuda.synchronize(device)
+                t2 = time.perf_counter()
 
-            if nvtx and device.type == "cuda":
-                torch.cuda.nvtx.range_pop()
+                if nvtx and device.type == "cuda":
+                    torch.cuda.nvtx.range_pop()
 
-            p_ms = (t1 - t0) * 1000.0
-            f_ms = (t2 - t1) * 1000.0
-            preproc_ms.append(p_ms)
-            forward_ms.append(f_ms)
-            total_ms.append(p_ms + f_ms)
+                p_ms = (t1 - t0) * 1000.0
+                f_ms = (t2 - t1) * 1000.0
+                preproc_ms.append(p_ms)
+                forward_ms.append(f_ms)
+                total_ms.append(p_ms + f_ms)
 
-        # Stage breakdown pass over the same samples (kept separate from wall-time pass)
-        for i in range(num_samples):
-            sample = samples[i % len(samples)]
-            for k, v in _profile_preproc_stages(sample, device, transforms).items():
-                stage_totals.setdefault(k, []).append(v)
+            # Stage breakdown pass over the same samples (kept separate from wall-time pass)
+            for i in range(num_samples):
+                sample = samples[i % len(samples)]
+                for k, v in _profile_preproc_stages(
+                    sample, device, transforms, executor=pool
+                ).items():
+                    stage_totals.setdefault(k, []).append(v)
 
     peak_vram_mb = (
         torch.cuda.max_memory_allocated(device) / (1024**2)
