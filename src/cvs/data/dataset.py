@@ -22,7 +22,6 @@ def preprocess_dataset(
     transforms: nn.Sequential | None = None,
     device: torch.device | None = None,
     skip_existing: bool = True,
-    backend: str = "baseline",
 ) -> int:
     device = device or torch.device("cuda" if torch.cuda.is_available() else "cpu")
     transforms = transforms if transforms is not None else make_default_transforms()
@@ -38,7 +37,6 @@ def preprocess_dataset(
             device=device,
             transforms=transforms,
             cache_dir=cache_dir,
-            backend=backend,
         )
         processed += 1
     return processed

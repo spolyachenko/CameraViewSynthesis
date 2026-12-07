@@ -25,7 +25,6 @@ def predict(
     sample_path: Path,
     device: torch.device,
     transforms: nn.Sequential | None = None,
-    backend: str = "baseline",
 ) -> torch.Tensor:
     transforms = transforms if transforms is not None else make_default_transforms()
     model.eval()
@@ -34,7 +33,6 @@ def predict(
             sample_path=sample_path,
             device=device,
             transforms=transforms,
-            backend=backend,
         )
         if sample_input is None:
             raise RuntimeError(f"Preprocessing produced no tensor for {sample_path}")
@@ -47,7 +45,6 @@ def visualize(
     sample_path: Path,
     device: torch.device,
     transforms: nn.Sequential | None = None,
-    backend: str = "baseline",
     save_path: Path | None = None,
 ) -> None:
     import matplotlib.pyplot as plt
@@ -61,7 +58,6 @@ def visualize(
             sample_path=sample_path,
             device=device,
             transforms=transforms,
-            backend=backend,
         )
         if sample_input is None:
             raise RuntimeError(f"Preprocessing produced no tensor for {sample_path}")
