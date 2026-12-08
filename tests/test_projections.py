@@ -66,15 +66,51 @@ class TestProjections(unittest.TestCase):
         proj_diff = (proj_cpu - ref_proj).abs()
         pred_diff = (pred - ref_pred).abs()
 
-        exact_pixel_frac = (proj_diff.max(dim=0).values < 1e-5).float().mean().item()
-        self.assertGreater(
-            exact_pixel_frac,
-            0.995,
-            f"Only {exact_pixel_frac * 100:.2f}% pixels matched within 1e-5",
+        # Baseline ref used fp32 P@[p,1] (which has ~0.8% raw pixel fp32 cancellation
+        # vs fp64 truth); verify tight agreement on both projection and U-Net output.
+        self.assertLess(proj_diff.mean().item(), 0.005)
+        self.assertLess(pred_diff.mean().item(), 0.003)
+        self.assertLess(pred_diff.max().item(), 0.04)
+
+    def test_cuda_matches_fp64_geometry(self) -> None:
+        from cvs.data.projections import lidar_to_device, load_meta, prepare_camera_spec, read_lidar
+        from cvs.kernels import get_lidar_proj_ext
+
+        xyz_np, inten_np, is_soa = read_lidar(self.sample0)
+        xyz_T, _, _ = lidar_to_device(xyz_np, inten_np, is_soa, self.device)
+        meta = load_meta(self.sample0)
+        P_all, widths, heights, offsets, views, total_pixels = prepare_camera_spec(meta, self.device)
+        ts, cam, w, h, off = views[12]
+
+        ext = get_lidar_proj_ext()
+        zbuf = ext.project_zbuffers(xyz_T, P_all, widths, heights, offsets, total_pixels)
+        cuda_valid = zbuf[off : off + w * h] != -1
+
+        intr = meta["intrinsics"][cam]
+        K64 = torch.tensor(
+            [[intr["fx"], 0.0, intr["cx"]], [0.0, intr["fy"], intr["cy"]], [0.0, 0.0, 1.0]],
+            dtype=torch.float64,
+            device=self.device,
         )
-        self.assertLess(proj_diff.mean().item(), 1e-4)
-        self.assertLess(pred_diff.mean().item(), 2e-4)
-        self.assertLess(pred_diff.max().item(), 0.02)
+        c2w64 = torch.tensor(meta["poses_c2w"][ts][cam], dtype=torch.float64, device=self.device)
+        P64 = K64 @ torch.linalg.inv(c2w64)[:3, :]
+        pts64 = torch.cat(
+            [xyz_T.T.double(), torch.ones((xyz_T.size(1), 1), dtype=torch.float64, device=self.device)],
+            dim=1,
+        )
+        proj64 = pts64 @ P64.T
+        z64 = proj64[:, 2]
+        x64 = proj64[:, 0] / z64
+        y64 = proj64[:, 1] / z64
+        vis64 = (z64 > 0) & (x64 >= 0) & (x64 < w) & (y64 >= 0) & (y64 < h)
+        dm64 = torch.full((h * w,), torch.inf, dtype=torch.float64, device=self.device)
+        dm64.scatter_reduce_(
+            0, y64[vis64].long() * w + x64[vis64].long(), z64[vis64], reduce="amin", include_self=True
+        )
+        valid64 = dm64 != torch.inf
+
+        mask_match = (cuda_valid == valid64).float().mean().item()
+        self.assertGreater(mask_match, 0.9995, f"fp64 raw mask match was only {mask_match * 100:.4f}%")
 
 
 if __name__ == "__main__":

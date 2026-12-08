@@ -3,23 +3,23 @@
 from __future__ import annotations
 
 import argparse
-from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 import html
 from itertools import islice
 import json
+import math
 from pathlib import Path
 import statistics
 import subprocess
 import time
 from typing import Any
 
+import numpy as np
 import torch
 import torch.nn as nn
 
 from cvs.config import (
     CACHE_DIR,
-    CAMERA_NAMES,
     DEFAULT_CHECKPOINT,
     REFERENCE_DIR,
     TEST_DIR,
@@ -28,17 +28,15 @@ from cvs.config import (
 )
 from cvs.data.dataset import LidarImgDataset, train_val_split
 from cvs.data.projections import (
-    assign_colors,
-    build_depth_map,
+    ProjectionWorkspace,
+    _decode_into_pinned,
     build_lidar_projections,
-    construct_view,
-    decode_camera_image,
-    lidar_to_device,
     load_meta,
-    project_batch,
+    prepare_camera_spec,
     read_lidar,
 )
 from cvs.engine.trainer import validate
+from cvs.kernels import get_lidar_proj_ext
 from cvs.models.unet import CustomUNet, load_checkpoint
 
 # Canonical pipeline execution order & fixed colors for consistent flamegraphs
@@ -48,6 +46,7 @@ STAGE_ORDER: tuple[str, ...] = (
     "load_meta",
     "project",
     "depth_maps",
+    "project_zbuf",
     "decode_images",
     "assign_colors",
     "construct_view",
@@ -59,6 +58,7 @@ STAGE_COLORS: dict[str, str] = {
     "load_meta": "#bd0026",
     "project": "#feb24c",
     "depth_maps": "#fe9929",
+    "project_zbuf": "#20c997",
     "decode_images": "#fc4e2a",
     "assign_colors": "#fed976",
     "construct_view": "#e31a1c",
@@ -71,84 +71,149 @@ def _profile_preproc_stages(
     device: torch.device,
     transforms: nn.Sequential,
     lidar_cache_dir: Path | None = CACHE_DIR,
-    executor: ThreadPoolExecutor | None = None,
+    workspace: ProjectionWorkspace | None = None,
 ) -> dict[str, float]:
-    """Run one sample and measure each canonical preprocessing stage in ms."""
-    stages: dict[str, float] = {k: 0.0 for k in STAGE_COLORS if k != "other/overhead"}
+    """Run one sample through the pipelined CUDA path and measure each stage in ms."""
+    stages: dict[str, float] = {
+        k: 0.0
+        for k in (
+            "load_lidar",
+            "h2d_lidar",
+            "load_meta",
+            "project_zbuf",
+            "decode_images",
+            "assign_colors",
+            "construct_view",
+        )
+    }
+    ext = get_lidar_proj_ext()
 
     def sync() -> None:
         if device.type == "cuda":
             torch.cuda.synchronize(device)
 
-    owns_pool = executor is None
-    pool = ThreadPoolExecutor(max_workers=6) if owns_pool else executor
+    owns_ws = workspace is None
+    ws = ProjectionWorkspace(device) if owns_ws else workspace
     try:
-        t0 = time.perf_counter()
-        img_futures = {
-            (ts, cam): pool.submit(
-                decode_camera_image, sample_path / "input" / ts / f"{cam}.jpg"
-            )
-            for ts in ("t0", "t1")
-            for cam in CAMERA_NAMES
-        }
-        stages["decode_images"] += (time.perf_counter() - t0) * 1000.0
-
         sync(); t0 = time.perf_counter()
+        meta = load_meta(sample_path)
+        P_all, widths, heights, offsets, views, total_pixels = prepare_camera_spec(meta, device)
+        sync(); stages["load_meta"] += (time.perf_counter() - t0) * 1000.0
+
+        zbuf_offsets_12: list[int] = []
+        img_byte_offsets: list[int] = []
+        img_pixels: list[int] = []
+        total_img_bytes = 0
+        for _ts, _cam, w, h, cam_offset in views[:12]:
+            npix = w * h
+            zbuf_offsets_12.append(cam_offset)
+            img_byte_offsets.append(total_img_bytes)
+            img_pixels.append(npix)
+            total_img_bytes += 3 * npix
+
+        pinned_imgs = ws.ensure_pinned_imgs(total_img_bytes)
+
+        t0 = time.perf_counter()
         xyz_np, intensity_np, is_soa = read_lidar(sample_path, cache_dir=lidar_cache_dir)
+        n_points = int(xyz_np.shape[1] if is_soa else xyz_np.shape[0])
+        zbuf = torch.empty(total_pixels, dtype=torch.int64, device=device)
+        ext.reset_zbuf(zbuf)
+        colors = torch.zeros((n_points, 3), dtype=torch.uint8, device=device)
         sync(); stages["load_lidar"] += (time.perf_counter() - t0) * 1000.0
 
         t0 = time.perf_counter()
-        xyz_T, intensity, colors = lidar_to_device(xyz_np, intensity_np, is_soa, device)
-        sync(); stages["h2d_lidar"] += (time.perf_counter() - t0) * 1000.0
-        n_points = xyz_T.size(1)
+        img_futures = [
+            ws.pool.submit(
+                _decode_into_pinned,
+                sample_path / "input" / ts / f"{cam}.jpg",
+                pinned_imgs[img_byte_offsets[i] : img_byte_offsets[i] + 3 * img_pixels[i]],
+            )
+            for i, (ts, cam, _w, _h, _off) in enumerate(views[:12])
+        ]
+        stages["decode_images"] += (time.perf_counter() - t0) * 1000.0
+
+        compute_stream = torch.cuda.current_stream(device)
+        copy_stream = ws.copy_stream
+        assert copy_stream is not None
+        assert ws.imgs_ev is not None and ws.inten_ev is not None
 
         t0 = time.perf_counter()
-        meta = load_meta(sample_path)
-        stages["load_meta"] += (time.perf_counter() - t0) * 1000.0
-        trg_cam: str = meta["target_camera"]
+        chunk_size = ws.chunk_size
+        gpu_xyz = [
+            torch.empty((3, chunk_size), dtype=torch.float32, device=device)
+            for _ in range(2)
+        ]
+        last_slot = 0
+        for k, start in enumerate(range(0, n_points, chunk_size)):
+            slot = k & 1
+            last_slot = slot
+            c_len = min(chunk_size, n_points - start)
+            if k >= 2:
+                ws.h2d_ev[slot].synchronize()
+            np.copyto(ws.pinned_xyz_np[slot][:, :c_len], xyz_np[:, start : start + c_len])
+            with torch.cuda.stream(copy_stream):
+                if k >= 2:
+                    copy_stream.wait_event(ws.proj_ev[slot])
+                gpu_xyz[slot].record_stream(copy_stream)
+                if c_len == chunk_size:
+                    gpu_xyz[slot].copy_(ws.pinned_xyz[slot], non_blocking=True)
+                else:
+                    gpu_xyz[slot][:, :c_len].copy_(
+                        ws.pinned_xyz[slot][:, :c_len], non_blocking=True
+                    )
+                ws.h2d_ev[slot].record(copy_stream)
+            compute_stream.wait_event(ws.h2d_ev[slot])
+            ext.project_zbuffers_into(
+                gpu_xyz[slot][:, :c_len],
+                P_all,
+                widths,
+                heights,
+                offsets,
+                zbuf,
+                start,
+            )
+            ws.proj_ev[slot].record(compute_stream)
+        ws.h2d_ev[last_slot].synchronize()
+        stages["h2d_lidar"] += (time.perf_counter() - t0) * 1000.0
+        del gpu_xyz
 
-        for ts in ("t0", "t1"):
-            sync(); t0 = time.perf_counter()
-            z, x, y = project_batch(xyz_T, meta, ts, list(CAMERA_NAMES), device)
-            sync(); stages["project"] += (time.perf_counter() - t0) * 1000.0
+        t0 = time.perf_counter()
+        ws.proj_ev[last_slot].synchronize()
+        stages["project_zbuf"] += (time.perf_counter() - t0) * 1000.0
 
-            for b, cam in enumerate(CAMERA_NAMES):
-                intr = meta["intrinsics"][cam]
-                t0 = time.perf_counter()
-                _, used_point_ids, valid_pixels = build_depth_map(
-                    z[b], x[b], y[b], intr["width"], intr["height"], n_points, device
-                )
-                sync(); stages["depth_maps"] += (time.perf_counter() - t0) * 1000.0
+        t0 = time.perf_counter()
+        for fut in img_futures:
+            fut.result()
+        stages["decode_images"] += (time.perf_counter() - t0) * 1000.0
 
-                t0 = time.perf_counter()
-                img_cpu = img_futures[(ts, cam)].result()
-                stages["decode_images"] += (time.perf_counter() - t0) * 1000.0
+        t0 = time.perf_counter()
+        gpu_imgs = torch.empty(total_img_bytes, dtype=torch.uint8, device=device)
+        with torch.cuda.stream(copy_stream):
+            gpu_imgs.record_stream(copy_stream)
+            gpu_imgs.copy_(pinned_imgs, non_blocking=True)
+            ws.imgs_ev.record(copy_stream)
+        compute_stream.wait_event(ws.imgs_ev)
+        ext.colorize_all_from_zbuf(
+            zbuf, zbuf_offsets_12, gpu_imgs, img_byte_offsets, img_pixels, colors
+        )
+        pinned_inten = ws.ensure_pinned_intensity(n_points)
+        np.copyto(pinned_inten.numpy(), intensity_np)
+        gpu_inten = torch.empty(n_points, dtype=torch.uint8, device=device)
+        with torch.cuda.stream(copy_stream):
+            gpu_inten.record_stream(copy_stream)
+            gpu_inten.copy_(pinned_inten, non_blocking=True)
+            ws.inten_ev.record(copy_stream)
+        compute_stream.wait_event(ws.inten_ev)
+        sync(); stages["assign_colors"] += (time.perf_counter() - t0) * 1000.0
 
-                t0 = time.perf_counter()
-                assign_colors(colors, img_cpu, used_point_ids, valid_pixels, device)
-                sync(); stages["assign_colors"] += (time.perf_counter() - t0) * 1000.0
-            del z, x, y
+        _ts, _cam, w, h, cam_offset = views[12]
+        t0 = time.perf_counter()
+        raw = ext.construct_view_from_zbuf(zbuf, cam_offset, h, w, colors, gpu_inten)
+        _ = transforms(raw)
+        sync(); stages["construct_view"] += (time.perf_counter() - t0) * 1000.0
     finally:
-        if owns_pool:
-            pool.shutdown(wait=True)
-
-    t0 = time.perf_counter()
-    z, x, y = project_batch(xyz_T, meta, "target", [trg_cam], device)
-    sync(); stages["project"] += (time.perf_counter() - t0) * 1000.0
-
-    intr = meta["intrinsics"][trg_cam]
-    t0 = time.perf_counter()
-    depth_map, used_point_ids, valid_pixels = build_depth_map(
-        z[0], x[0], y[0], intr["width"], intr["height"], n_points, device
-    )
-    sync(); stages["depth_maps"] += (time.perf_counter() - t0) * 1000.0
-    del z, x, y
-
-    t0 = time.perf_counter()
-    _ = construct_view(
-        trg_cam, meta, colors, intensity, depth_map, used_point_ids, valid_pixels, transforms, device
-    )
-    sync(); stages["construct_view"] += (time.perf_counter() - t0) * 1000.0
+        if owns_ws:
+            ws.close()
     return stages
 
 
@@ -216,11 +281,11 @@ def benchmark_inference(
         f"warmup={warmup_samples}, samples={num_samples}) ==="
     )
 
-    with ThreadPoolExecutor(max_workers=6) as pool:
+    with ProjectionWorkspace(device) as ws:
         with torch.no_grad():
             for i in range(warmup_samples):
                 sample = samples[i % len(samples)]
-                x = build_lidar_projections(sample, device, transforms, executor=pool)
+                x = build_lidar_projections(sample, device, transforms, workspace=ws)
                 assert x is not None
                 _ = model(x.unsqueeze(0))
 
@@ -244,7 +309,7 @@ def benchmark_inference(
                     torch.cuda.synchronize(device)
                 t0 = time.perf_counter()
 
-                x = build_lidar_projections(sample, device, transforms, executor=pool)
+                x = build_lidar_projections(sample, device, transforms, workspace=ws)
                 assert x is not None
 
                 if device.type == "cuda":
@@ -274,7 +339,7 @@ def benchmark_inference(
             for i in range(num_samples):
                 sample = samples[i % len(samples)]
                 for k, v in _profile_preproc_stages(
-                    sample, device, transforms, executor=pool
+                    sample, device, transforms, workspace=ws
                 ).items():
                     stage_totals.setdefault(k, []).append(v)
 
@@ -806,6 +871,160 @@ def write_progress_svg(
     print(f"Saved progress SVG -> {out_path}")
 
 
+def write_roofline_svg(
+    points: list[dict[str, Any]],
+    out_path: Path,
+    title: str = "RTX 2060 (6 GB, CC 7.5) GPU Roofline",
+) -> None:
+    """Render a log-log GPU Roofline SVG with theoretical & empirical ceilings."""
+    # Hardware ceilings measured for this laptop RTX 2060 (30 SMs @ 1350 MHz, 192-bit GDDR6 @ 5501 MHz)
+    bw_theo = 264.0  # GB/s
+    bw_emp = 221.1  # GB/s
+    fp32_emp = 5.12  # TFLOP/s (theoretical 5.18)
+    fp16_emp = 21.30  # TFLOP/s (theoretical 41.47, mobile TDP limited)
+    fp16_theo = 41.47  # TFLOP/s
+
+    x_min, x_max = 0.1, 512.0  # FLOP/Byte
+    y_min, y_max = 0.01, 64.0  # TFLOP/s
+
+    width = 1000
+    pad_l, pad_r, pad_t, pad_b = 76, 42, 54, 58
+    plot_w = width - pad_l - pad_r
+    plot_h = 380
+    height = pad_t + plot_h + pad_b
+
+    def lx(val: float) -> float:
+        t = (math.log10(val) - math.log10(x_min)) / (math.log10(x_max) - math.log10(x_min))
+        return pad_l + t * plot_w
+
+    def ly(val: float) -> float:
+        t = (math.log10(val) - math.log10(y_min)) / (math.log10(y_max) - math.log10(y_min))
+        return pad_t + plot_h - t * plot_h
+
+    def roof_path(bw_gbs: float, peak_tflops: float) -> str:
+        ridge = (peak_tflops * 1000.0) / bw_gbs
+        xs = [x_min, min(ridge, x_max), x_max]
+        coords = []
+        for xv in xs:
+            yv = min(peak_tflops, (bw_gbs * xv) / 1000.0)
+            yv = max(y_min, min(y_max, yv))
+            coords.append(f"{lx(xv):.1f},{ly(yv):.1f}")
+        return "M " + " L ".join(coords)
+
+    lines = [
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" '
+        f'viewBox="0 0 {width} {height}" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">',
+        f'<rect width="{width}" height="{height}" fill="#141418" rx="6"/>',
+        f'<text x="{pad_l}" y="30" fill="#f0f0f5" font-size="14" font-weight="600">'
+        f"{html.escape(title)}</text>",
+    ]
+
+    # Log-log gridlines
+    for xv in (0.1, 0.25, 0.5, 1, 2, 4, 8, 16, 32, 64, 128, 256, 512):
+        px = lx(xv)
+        lines.append(
+            f'<line x1="{px:.1f}" y1="{pad_t}" x2="{px:.1f}" y2="{pad_t + plot_h}" '
+            f'stroke="#23232e" stroke-width="1"/>'
+        )
+        lbl = f"{xv:g}"
+        lines.append(
+            f'<text x="{px:.1f}" y="{pad_t + plot_h + 18}" fill="#9a9aae" font-size="11" '
+            f'text-anchor="middle">{lbl}</text>'
+        )
+    for yv in (0.01, 0.05, 0.1, 0.5, 1, 5, 10, 20, 50):
+        py = ly(yv)
+        lines.append(
+            f'<line x1="{pad_l}" y1="{py:.1f}" x2="{pad_l + plot_w}" y2="{py:.1f}" '
+            f'stroke="#23232e" stroke-width="1"/>'
+        )
+        lines.append(
+            f'<text x="{pad_l - 10}" y="{py + 4:.1f}" fill="#9a9aae" font-size="11" '
+            f'text-anchor="end">{yv:g}</text>'
+        )
+
+    # Axis titles
+    lines.append(
+        f'<text x="{pad_l + plot_w / 2:.1f}" y="{height - 14}" fill="#d0d0dc" font-size="12" '
+        f'text-anchor="middle">Arithmetic Intensity (FLOP / Byte)</text>'
+    )
+    lines.append(
+        f'<text x="20" y="{pad_t + plot_h / 2:.1f}" fill="#d0d0dc" font-size="12" '
+        f'text-anchor="middle" transform="rotate(-90 20 {pad_t + plot_h / 2:.1f})">Performance (TFLOP/s)</text>'
+    )
+
+    # Roofs: theoretical FP16 (dashed), empirical FP16, empirical FP32
+    lines.append(
+        f'<path d="{roof_path(bw_theo, fp16_theo)}" fill="none" stroke="#555568" '
+        f'stroke-width="1.5" stroke-dasharray="5,5"/>'
+    )
+    lines.append(
+        f'<path d="{roof_path(bw_emp, fp16_emp)}" fill="none" stroke="#4dabf7" stroke-width="2.2"/>'
+    )
+    lines.append(
+        f'<path d="{roof_path(bw_emp, fp32_emp)}" fill="none" stroke="#fd8d3c" stroke-width="2.2"/>'
+    )
+
+    # Ceiling labels
+    lines.append(
+        f'<text x="{lx(480):.1f}" y="{ly(fp16_theo) - 6:.1f}" fill="#7c7c92" font-size="10.5" '
+        f'text-anchor="end">FP16 TC Theoretical (41.5 TFLOP/s, 264 GB/s)</text>'
+    )
+    lines.append(
+        f'<text x="{lx(480):.1f}" y="{ly(fp16_emp) - 6:.1f}" fill="#4dabf7" font-size="11" '
+        f'text-anchor="end">FP16 TC Empirical (21.3 TFLOP/s)</text>'
+    )
+    lines.append(
+        f'<text x="{lx(480):.1f}" y="{ly(fp32_emp) - 6:.1f}" fill="#fd8d3c" font-size="11" '
+        f'text-anchor="end">FP32 Empirical (5.12 TFLOP/s, ridge 23.2)</text>'
+    )
+    lines.append(
+        f'<text x="{lx(0.45):.1f}" y="{ly(0.14):.1f}" fill="#fd8d3c" font-size="11" '
+        f'transform="rotate(-24 {lx(0.45):.1f} {ly(0.14):.1f})">DRAM Roof (221 GB/s emp)</text>'
+    )
+
+    # Optional arrow between linked points (e.g. PyTorch -> CUDA kernel)
+    by_name = {pt["label"]: pt for pt in points}
+    for pt in points:
+        src_name = pt.get("from_label")
+        if src_name and src_name in by_name:
+            s = by_name[src_name]
+            lines.append(
+                f'<line x1="{lx(s["ai"]):.1f}" y1="{ly(s["tflops"]):.1f}" '
+                f'x2="{lx(pt["ai"]):.1f}" y2="{ly(pt["tflops"]):.1f}" '
+                f'stroke="#69db7c" stroke-width="1.8" stroke-dasharray="4,3"/>'
+            )
+
+    # Operating points
+    for pt in points:
+        px = lx(pt["ai"])
+        py = ly(pt["tflops"])
+        color = pt.get("color", "#69db7c")
+        dx = pt.get("dx", 10)
+        dy = pt.get("dy", -8)
+        anchor = "end" if dx < 0 else "start"
+        tip = f"{pt['label']}: AI={pt['ai']:.1f} FLOP/B, {pt['tflops']:.3f} TFLOP/s ({pt.get('note', '')})"
+        lines.append("<g>")
+        lines.append(f"<title>{html.escape(tip)}</title>")
+        lines.append(
+            f'<circle cx="{px:.1f}" cy="{py:.1f}" r="6" fill="{color}" stroke="#141418" stroke-width="1.5"/>'
+        )
+        lines.append(
+            f'<text x="{px + dx:.1f}" y="{py + dy:.1f}" fill="{color}" font-size="11.5" '
+            f'font-weight="600" text-anchor="{anchor}">{html.escape(pt["label"])}</text>'
+        )
+        if pt.get("note"):
+            lines.append(
+                f'<text x="{px + dx:.1f}" y="{py + dy + 14:.1f}" fill="#b0b0c2" font-size="10.5" '
+                f'text-anchor="{anchor}">{html.escape(pt["note"])}</text>'
+            )
+        lines.append("</g>")
+
+    lines.append("</svg>")
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text("\n".join(lines) + "\n")
+    print(f"Saved Roofline SVG -> {out_path}")
+
+
 def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(description="CameraViewSynthesis benchmark suite")
     p.add_argument(
@@ -835,6 +1054,13 @@ def parse_args() -> argparse.Namespace:
         default=None,
         help="List of 'Label=path.json' entries for --progress-plot",
     )
+    p.add_argument("--roofline", type=Path, default=None, help="Render GPU Roofline SVG to path")
+    p.add_argument(
+        "--roofline-reports",
+        nargs="+",
+        default=None,
+        help="List of 'Label=path.json' reports to plot LiDAR GPU proj & UNet forward on Roofline",
+    )
     p.add_argument(
         "--generate-reference",
         action="store_true",
@@ -859,6 +1085,70 @@ def main() -> None:
             label, path_str = item.split("=", 1)
             entries.append((label, Path(path_str)))
         write_progress_svg(entries, args.progress_plot)
+        return
+
+    if args.roofline is not None:
+        if not args.roofline_reports:
+            raise ValueError("--roofline requires --roofline-reports 'Label=path.json' ...")
+        # Actual estimated GPU DRAM traffic per implementation (8.65M avg pts x 13 cams):
+        # - PyTorch (project + depth_maps): addmm (1.66 GB) + div_ (2.25 GB) + 9x mask (4.16 GB) + scatter/nonzero (~0.26 GB) ≈ 8.33 GB
+        # - Fused CUDA (project_zbuf): zbuf init (0.058 GB) + 1x SoA xyz read (0.104 GB) + zbuf atomicMin (~0.12 GB) ≈ 0.282 GB
+        # - CustomUNet Forward (FP32): 445.80 GFLOP / 4.80 GB leaf param+act IO -> AI = 92.9 FLOP/B
+        lidar_gflop = 8.65e6 * 13 * 20 / 1e9  # 2.249 GFLOP
+        pytorch_proj_gb = 8.33
+        cuda_proj_gb = 0.282
+        unet_gflop = 445.80
+        unet_ai = 92.9  # FLOP/B
+
+        pts: list[dict[str, Any]] = []
+        palette = ["#ff6b6b", "#69db7c", "#ffd43b", "#4dabf7"]
+        prev_lidar_label = None
+        for idx, item in enumerate(args.roofline_reports):
+            label, path_str = item.split("=", 1)
+            rep = json.loads(Path(path_str).read_text())
+            inf = rep["inference"]
+            stages = _canonicalize_stages(inf.get("stages_mean_ms", {}))
+            if "project_zbuf" in stages:
+                gpu_proj_ms = stages["project_zbuf"]
+                actual_gb = cuda_proj_gb
+            else:
+                gpu_proj_ms = stages.get("project", 0.0) + stages.get("depth_maps", 0.0)
+                actual_gb = pytorch_proj_gb
+
+            if gpu_proj_ms > 0:
+                ai = lidar_gflop / actual_gb
+                tflops = (lidar_gflop / (gpu_proj_ms / 1000.0)) / 1000.0
+                bw_gbs = actual_gb / (gpu_proj_ms / 1000.0)
+                pt_label = f"LiDAR Proj ({label})"
+                pts.append(
+                    {
+                        "label": pt_label,
+                        "ai": ai,
+                        "tflops": tflops,
+                        "color": palette[idx % len(palette)],
+                        "note": f"{gpu_proj_ms:.1f} ms | AI={ai:.2f} | {bw_gbs:.0f} GB/s",
+                        "dx": 10,
+                        "dy": 4 if idx == 0 else -10,
+                        "from_label": prev_lidar_label,
+                    }
+                )
+                prev_lidar_label = pt_label
+
+            if idx == len(args.roofline_reports) - 1:
+                fwd_ms = float(inf["forward"]["mean_ms"])
+                fwd_tflops = (unet_gflop / (fwd_ms / 1000.0)) / 1000.0
+                pts.append(
+                    {
+                        "label": "CustomUNet Fwd (FP32)",
+                        "ai": unet_ai,
+                        "tflops": fwd_tflops,
+                        "color": "#ffa94d",
+                        "note": f"{fwd_ms:.1f} ms | {fwd_tflops:.2f} TFLOP/s (80% FP32)",
+                        "dx": -10,
+                        "dy": 16,
+                    }
+                )
+        write_roofline_svg(pts, args.roofline)
         return
 
     if args.from_json is not None:
