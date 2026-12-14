@@ -28,12 +28,8 @@ def predict(
 ) -> torch.Tensor:
     transforms = transforms if transforms is not None else make_default_transforms()
     model.eval()
-    with torch.no_grad():
-        sample_input = build_lidar_projections(
-            sample_path=sample_path,
-            device=device,
-            transforms=transforms,
-        )
+    with torch.inference_mode():
+        sample_input = build_lidar_projections(sample_path=sample_path, device=device, transforms=transforms)
         if sample_input is None:
             raise RuntimeError(f"Preprocessing produced no tensor for {sample_path}")
         out: torch.Tensor = model(sample_input.unsqueeze(0))
@@ -53,12 +49,8 @@ def visualize(
     model.eval()
     plt.rcParams["savefig.bbox"] = "tight"
 
-    with torch.no_grad():
-        sample_input = build_lidar_projections(
-            sample_path=sample_path,
-            device=device,
-            transforms=transforms,
-        )
+    with torch.inference_mode():
+        sample_input = build_lidar_projections(sample_path=sample_path, device=device, transforms=transforms)
         if sample_input is None:
             raise RuntimeError(f"Preprocessing produced no tensor for {sample_path}")
         out_img = model(sample_input.unsqueeze(0)).squeeze(0).cpu()
@@ -69,9 +61,7 @@ def visualize(
         fig, axes = plt.subplots(2, 2, figsize=(12, 10))
         if has_target:
             cam_name = next(iter(target_dir.iterdir())).stem
-            trg_img = transforms(
-                decode_image(str(target_dir / f"{cam_name}.jpg")).float() / 255.0
-            )
+            trg_img = transforms(decode_image(str(target_dir / f"{cam_name}.jpg")).float() / 255.0)
             axes[0, 0].imshow(tensor_to_rgb(trg_img))
             axes[0, 0].set_title("Original")
         else:

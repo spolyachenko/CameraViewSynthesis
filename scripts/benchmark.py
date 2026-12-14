@@ -95,10 +95,12 @@ def _profile_preproc_stages(
     owns_ws = workspace is None
     ws = ProjectionWorkspace(device) if owns_ws else workspace
     try:
-        sync(); t0 = time.perf_counter()
+        sync()
+        t0 = time.perf_counter()
         meta = load_meta(sample_path)
         P_all, widths, heights, offsets, views, total_pixels = prepare_camera_spec(meta, device)
-        sync(); stages["load_meta"] += (time.perf_counter() - t0) * 1000.0
+        sync()
+        stages["load_meta"] += (time.perf_counter() - t0) * 1000.0
 
         zbuf_offsets_12: list[int] = []
         img_byte_offsets: list[int] = []
@@ -119,7 +121,8 @@ def _profile_preproc_stages(
         zbuf = torch.empty(total_pixels, dtype=torch.int64, device=device)
         ext.reset_zbuf(zbuf)
         colors = torch.zeros((n_points, 3), dtype=torch.uint8, device=device)
-        sync(); stages["load_lidar"] += (time.perf_counter() - t0) * 1000.0
+        sync()
+        stages["load_lidar"] += (time.perf_counter() - t0) * 1000.0
 
         t0 = time.perf_counter()
         img_futures = [
@@ -134,15 +137,11 @@ def _profile_preproc_stages(
 
         compute_stream = torch.cuda.current_stream(device)
         copy_stream = ws.copy_stream
-        assert copy_stream is not None
-        assert ws.imgs_ev is not None and ws.inten_ev is not None
+        assert copy_stream is not None and ws.imgs_ev is not None and ws.inten_ev is not None
 
         t0 = time.perf_counter()
         chunk_size = ws.chunk_size
-        gpu_xyz = [
-            torch.empty((3, chunk_size), dtype=torch.float32, device=device)
-            for _ in range(2)
-        ]
+        gpu_xyz = [torch.empty((3, chunk_size), dtype=torch.float32, device=device) for _ in range(2)]
         last_slot = 0
         for k, start in enumerate(range(0, n_points, chunk_size)):
             slot = k & 1
@@ -158,20 +157,10 @@ def _profile_preproc_stages(
                 if c_len == chunk_size:
                     gpu_xyz[slot].copy_(ws.pinned_xyz[slot], non_blocking=True)
                 else:
-                    gpu_xyz[slot][:, :c_len].copy_(
-                        ws.pinned_xyz[slot][:, :c_len], non_blocking=True
-                    )
+                    gpu_xyz[slot][:, :c_len].copy_(ws.pinned_xyz[slot][:, :c_len], non_blocking=True)
                 ws.h2d_ev[slot].record(copy_stream)
             compute_stream.wait_event(ws.h2d_ev[slot])
-            ext.project_zbuffers_into(
-                gpu_xyz[slot][:, :c_len],
-                P_all,
-                widths,
-                heights,
-                offsets,
-                zbuf,
-                start,
-            )
+            ext.project_zbuffers_into(gpu_xyz[slot][:, :c_len], P_all, widths, heights, offsets, zbuf, start)
             ws.proj_ev[slot].record(compute_stream)
         ws.h2d_ev[last_slot].synchronize()
         stages["h2d_lidar"] += (time.perf_counter() - t0) * 1000.0
@@ -193,9 +182,8 @@ def _profile_preproc_stages(
             gpu_imgs.copy_(pinned_imgs, non_blocking=True)
             ws.imgs_ev.record(copy_stream)
         compute_stream.wait_event(ws.imgs_ev)
-        ext.colorize_all_from_zbuf(
-            zbuf, zbuf_offsets_12, gpu_imgs, img_byte_offsets, img_pixels, colors
-        )
+        ext.colorize_all_from_zbuf(zbuf, zbuf_offsets_12, gpu_imgs, img_byte_offsets, img_pixels, colors)
+
         pinned_inten = ws.ensure_pinned_intensity(n_points)
         np.copyto(pinned_inten.numpy(), intensity_np)
         gpu_inten = torch.empty(n_points, dtype=torch.uint8, device=device)
@@ -204,13 +192,15 @@ def _profile_preproc_stages(
             gpu_inten.copy_(pinned_inten, non_blocking=True)
             ws.inten_ev.record(copy_stream)
         compute_stream.wait_event(ws.inten_ev)
-        sync(); stages["assign_colors"] += (time.perf_counter() - t0) * 1000.0
+        sync()
+        stages["assign_colors"] += (time.perf_counter() - t0) * 1000.0
 
         _ts, _cam, w, h, cam_offset = views[12]
         t0 = time.perf_counter()
         raw = ext.construct_view_from_zbuf(zbuf, cam_offset, h, w, colors, gpu_inten)
         _ = transforms(raw)
-        sync(); stages["construct_view"] += (time.perf_counter() - t0) * 1000.0
+        sync()
+        stages["construct_view"] += (time.perf_counter() - t0) * 1000.0
     finally:
         if owns_ws:
             ws.close()
@@ -282,7 +272,7 @@ def benchmark_inference(
     )
 
     with ProjectionWorkspace(device) as ws:
-        with torch.no_grad():
+        with torch.inference_mode():
             for i in range(warmup_samples):
                 sample = samples[i % len(samples)]
                 x = build_lidar_projections(sample, device, transforms, workspace=ws)
@@ -298,7 +288,7 @@ def benchmark_inference(
         total_ms: list[float] = []
         stage_totals: dict[str, list[float]] = {}
 
-        with torch.no_grad():
+        with torch.inference_mode():
             for i in range(num_samples):
                 sample = samples[i % len(samples)]
 
@@ -1034,6 +1024,14 @@ def parse_args() -> argparse.Namespace:
         help="Which benchmark sections to run",
     )
     p.add_argument("--checkpoint", type=Path, default=DEFAULT_CHECKPOINT)
+    p.add_argument(
+        "--backend",
+        choices=("fp32", "compile_fp32", "trt_fp32"),
+        default="fp32",
+        help="Model forward backend (all pure FP32, no precision reduction)",
+    )
+    p.add_argument("--engine", type=Path, default=None, help="TensorRT engine path for trt_* backends")
+    p.add_argument("--cudnn-benchmark", action="store_true", help="Enable torch.backends.cudnn.benchmark")
     p.add_argument("--split", choices=("test", "train"), default="test")
     p.add_argument("--num-samples", type=int, default=15)
     p.add_argument("--warmup-samples", type=int, default=3)
@@ -1059,7 +1057,13 @@ def parse_args() -> argparse.Namespace:
         "--roofline-reports",
         nargs="+",
         default=None,
-        help="List of 'Label=path.json' reports to plot LiDAR GPU proj & UNet forward on Roofline",
+        help="List of 'Label=path.json' reports to plot LiDAR GPU proj on Roofline",
+    )
+    p.add_argument(
+        "--roofline-unet",
+        nargs="+",
+        default=None,
+        help="Optional list of 'Label=path.json' reports to plot CustomUNet forward progression on Roofline",
     )
     p.add_argument(
         "--generate-reference",
@@ -1134,20 +1138,44 @@ def main() -> None:
                 )
                 prev_lidar_label = pt_label
 
-            if idx == len(args.roofline_reports) - 1:
+            if args.roofline_unet is None and idx == len(args.roofline_reports) - 1:
                 fwd_ms = float(inf["forward"]["mean_ms"])
                 fwd_tflops = (unet_gflop / (fwd_ms / 1000.0)) / 1000.0
+                pct_fp32 = 100.0 * fwd_tflops / 5.12
                 pts.append(
                     {
                         "label": "CustomUNet Fwd (FP32)",
                         "ai": unet_ai,
                         "tflops": fwd_tflops,
                         "color": "#ffa94d",
-                        "note": f"{fwd_ms:.1f} ms | {fwd_tflops:.2f} TFLOP/s (80% FP32)",
+                        "note": f"{fwd_ms:.1f} ms | {fwd_tflops:.2f} TFLOP/s ({pct_fp32:.0f}% FP32)",
                         "dx": -10,
                         "dy": 16,
                     }
                 )
+        if args.roofline_unet:
+            unet_palette = ["#ffa94d", "#4dabf7", "#da77f2", "#69db7c"]
+            prev_unet_label = None
+            for uidx, uitem in enumerate(args.roofline_unet):
+                ulabel, upath = uitem.split("=", 1)
+                urep = json.loads(Path(upath).read_text())
+                fwd_ms = float(urep["inference"]["forward"]["mean_ms"])
+                fwd_tflops = (unet_gflop / (fwd_ms / 1000.0)) / 1000.0
+                pct_fp32 = 100.0 * fwd_tflops / 5.12
+                pt_label = f"CustomUNet ({ulabel})"
+                pts.append(
+                    {
+                        "label": pt_label,
+                        "ai": unet_ai,
+                        "tflops": fwd_tflops,
+                        "color": unet_palette[uidx % len(unet_palette)],
+                        "note": f"{fwd_ms:.1f} ms | {fwd_tflops:.2f} TFLOP/s ({pct_fp32:.0f}% FP32)",
+                        "dx": -12,
+                        "dy": 22 if uidx == 0 else -16,
+                        "from_label": prev_unet_label,
+                    }
+                )
+                prev_unet_label = pt_label
         write_roofline_svg(pts, args.roofline)
         return
 
@@ -1166,7 +1194,18 @@ def main() -> None:
 
     model = None
     if args.mode in ("inference", "validate", "all"):
-        model = load_checkpoint(args.checkpoint, device=device)
+        if args.cudnn_benchmark and device.type == "cuda":
+            torch.backends.cudnn.benchmark = True
+        if args.backend == "trt_fp32":
+            if args.engine is None:
+                raise ValueError("--backend trt_fp32 requires --engine <path.engine>")
+            from cvs.deploy import ZeroCopyTensorRTPredictor
+
+            model = ZeroCopyTensorRTPredictor(args.engine, device=device)
+        else:
+            model = load_checkpoint(args.checkpoint, device=device)
+            if args.backend == "compile_fp32":
+                model = torch.compile(model, mode="reduce-overhead")
 
     if args.mode in ("inference", "all"):
         assert model is not None

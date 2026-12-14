@@ -5,14 +5,7 @@ import torch
 import torch.nn as nn
 from torch.utils.data import DataLoader, Dataset, Subset
 
-from cvs.config import (
-    CACHE_DIR,
-    CAMERA_NAMES,
-    TRAIN_DIR,
-    TS_LIST,
-    VIEWS_PER_SAMPLE,
-    make_default_transforms,
-)
+from cvs.config import CACHE_DIR, CAMERA_NAMES, TRAIN_DIR, TS_LIST, VIEWS_PER_SAMPLE, make_default_transforms
 from cvs.data.projections import build_lidar_projections
 
 
@@ -32,22 +25,13 @@ def preprocess_dataset(
         cache_sample = cache_dir / path.name
         if skip_existing and cache_sample.exists() and list(cache_sample.glob("trg_*.pt")):
             continue
-        build_lidar_projections(
-            sample_path=path,
-            device=device,
-            transforms=transforms,
-            cache_dir=cache_dir,
-        )
+        build_lidar_projections(sample_path=path, device=device, transforms=transforms, cache_dir=cache_dir)
         processed += 1
     return processed
 
 
 class LidarImgDataset(Dataset):
-    """Cached 6-channel LiDAR projection -> 3-channel RGB target dataset.
-
-    Each sample directory yields 13 views: 6 cameras at t0, 6 cameras at t1,
-    and 1 target camera view.
-    """
+    """Cached 6-channel LiDAR projection -> 3-channel RGB target dataset (13 views per sample)."""
 
     def __init__(
         self,
@@ -74,12 +58,8 @@ class LidarImgDataset(Dataset):
         else:
             cam_name = CAMERA_NAMES[local_idx % len(CAMERA_NAMES)]
 
-        src_img = torch.load(
-            sample_cache_dir / f"{cam_name}_{ts}.pt", weights_only=True
-        )
-        trg_img = torch.load(
-            sample_cache_dir / f"trg_{cam_name}_{ts}.pt", weights_only=True
-        )
+        src_img = torch.load(sample_cache_dir / f"{cam_name}_{ts}.pt", weights_only=True)
+        trg_img = torch.load(sample_cache_dir / f"trg_{cam_name}_{ts}.pt", weights_only=True)
 
         if self.transforms is not None:
             src_img = self.transforms(src_img)
@@ -105,16 +85,8 @@ def train_val_split(
     perm = torch.randperm(len(dataset.src_img_dir), generator=g)
     n_train = max(1, int(train_sz * len(perm)))
 
-    train_idx = [
-        i
-        for s in perm[:n_train].tolist()
-        for i in range(s * VIEWS_PER_SAMPLE, (s + 1) * VIEWS_PER_SAMPLE)
-    ]
-    val_idx = [
-        i
-        for s in perm[n_train:].tolist()
-        for i in range(s * VIEWS_PER_SAMPLE, (s + 1) * VIEWS_PER_SAMPLE)
-    ]
+    train_idx = [i for s in perm[:n_train].tolist() for i in range(s * VIEWS_PER_SAMPLE, (s + 1) * VIEWS_PER_SAMPLE)]
+    val_idx = [i for s in perm[n_train:].tolist() for i in range(s * VIEWS_PER_SAMPLE, (s + 1) * VIEWS_PER_SAMPLE)]
 
     pw = persistent_workers and num_workers > 0
     train_loader = DataLoader(

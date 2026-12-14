@@ -19,14 +19,7 @@ MODELS_DIR = ARTIFACTS_DIR / "models"
 RUNS_DIR = ARTIFACTS_DIR / "runs"
 
 TS_LIST: tuple[str, ...] = ("t0", "t1", "target")
-CAMERA_NAMES: tuple[str, ...] = (
-    "front",
-    "left_fwd",
-    "left_bwd",
-    "right_fwd",
-    "right_bwd",
-    "rear",
-)
+CAMERA_NAMES: tuple[str, ...] = ("front", "left_fwd", "left_bwd", "right_fwd", "right_bwd", "rear")
 VIEWS_PER_SAMPLE = len(CAMERA_NAMES) * 2 + 1  # 6 (t0) + 6 (t1) + 1 (target) = 13
 IMAGE_SIZE: tuple[int, int] = (512, 512)
 DEFAULT_ARCH: dict[str, int] = {"depth": 4, "input_dim": 6}

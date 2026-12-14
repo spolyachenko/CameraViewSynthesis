@@ -17,11 +17,7 @@ class TestProjections(unittest.TestCase):
         cls.sample0 = sorted(p for p in TEST_DIR.iterdir() if p.is_dir())[0]
 
     def test_output_invariants(self) -> None:
-        out = build_lidar_projections(
-            self.sample0,
-            device=self.device,
-            transforms=self.transforms,
-        )
+        out = build_lidar_projections(self.sample0, device=self.device, transforms=self.transforms)
         assert out is not None
         self.assertEqual(tuple(out.shape), (6, 512, 512))
         self.assertEqual(out.dtype, torch.float32)
@@ -41,10 +37,7 @@ class TestProjections(unittest.TestCase):
         pred_ref_path = REFERENCE_DIR / "baseline_pred_sample0.pt"
         meta_path = REFERENCE_DIR / "baseline_meta.json"
         if not proj_ref_path.exists():
-            self.skipTest(
-                f"Golden reference not found at {proj_ref_path}. "
-                "Generate via: python scripts/benchmark.py --generate-reference"
-            )
+            self.skipTest(f"Golden reference not found at {proj_ref_path}. Run benchmark.py --generate-reference")
 
         meta = json.loads(meta_path.read_text())
         root = TEST_DIR if meta["split"] == "test" else TRAIN_DIR
@@ -53,12 +46,8 @@ class TestProjections(unittest.TestCase):
         ref_pred = torch.load(pred_ref_path, map_location="cpu", weights_only=True)
         model = load_checkpoint(DEFAULT_CHECKPOINT, device=self.device)
 
-        with torch.no_grad():
-            proj = build_lidar_projections(
-                sample,
-                device=self.device,
-                transforms=self.transforms,
-            )
+        with torch.inference_mode():
+            proj = build_lidar_projections(sample, device=self.device, transforms=self.transforms)
             assert proj is not None
             pred = model(proj.unsqueeze(0)).squeeze(0).cpu()
             proj_cpu = proj.cpu()
@@ -66,8 +55,7 @@ class TestProjections(unittest.TestCase):
         proj_diff = (proj_cpu - ref_proj).abs()
         pred_diff = (pred - ref_pred).abs()
 
-        # Baseline ref used fp32 P@[p,1] (which has ~0.8% raw pixel fp32 cancellation
-        # vs fp64 truth); verify tight agreement on both projection and U-Net output.
+        # Baseline ref used fp32 P@[p,1] (~0.8% raw pixel fp32 cancellation vs fp64 truth)
         self.assertLess(proj_diff.mean().item(), 0.005)
         self.assertLess(pred_diff.mean().item(), 0.003)
         self.assertLess(pred_diff.max().item(), 0.04)
@@ -94,19 +82,17 @@ class TestProjections(unittest.TestCase):
         )
         c2w64 = torch.tensor(meta["poses_c2w"][ts][cam], dtype=torch.float64, device=self.device)
         P64 = K64 @ torch.linalg.inv(c2w64)[:3, :]
-        pts64 = torch.cat(
-            [xyz_T.T.double(), torch.ones((xyz_T.size(1), 1), dtype=torch.float64, device=self.device)],
-            dim=1,
-        )
+        ones64 = torch.ones((xyz_T.size(1), 1), dtype=torch.float64, device=self.device)
+        pts64 = torch.cat([xyz_T.T.double(), ones64], dim=1)
         proj64 = pts64 @ P64.T
         z64 = proj64[:, 2]
         x64 = proj64[:, 0] / z64
         y64 = proj64[:, 1] / z64
         vis64 = (z64 > 0) & (x64 >= 0) & (x64 < w) & (y64 >= 0) & (y64 < h)
+
         dm64 = torch.full((h * w,), torch.inf, dtype=torch.float64, device=self.device)
-        dm64.scatter_reduce_(
-            0, y64[vis64].long() * w + x64[vis64].long(), z64[vis64], reduce="amin", include_self=True
-        )
+        pix64 = y64[vis64].long() * w + x64[vis64].long()
+        dm64.scatter_reduce_(0, pix64, z64[vis64], reduce="amin", include_self=True)
         valid64 = dm64 != torch.inf
 
         mask_match = (cuda_valid == valid64).float().mean().item()

@@ -18,7 +18,8 @@ Measured on **RTX 2060 6 GB (mobile, AC power, WSL2)** with `torch 2.15.0+cu132`
 |---|---|---:|---:|---:|---:|---:|
 | **0** | Baseline | 1268.4 (1053.5) ms | 109.7 ms | 1378.1 (2344.0) ms | 3535 MB | `0.106111` |
 | **1** | Host / Python Preprocessing | 169.3 (163.1) ms (**7.49x**) | 108.5 ms | 277.8 (351.6) ms (**4.96x**) | 1518 MB (**2.33x**) | `0.106111` |
-| **2** | Custom CUDA Kernels & Pipelining | **54.1** (**52.6**) ms (**23.45x**) | 110.9 ms | **165.0** (**178.2**) ms (**8.35x**) | **651 MB** (**5.43x**) | `0.106111` |
+| **2** | Custom CUDA Kernels & Pipelining | **54.1** (**52.6**) ms (**23.45x**) | 110.9 ms | 165.0 (178.2) ms (**8.35x**) | **651 MB** (**5.43x**) | `0.106111` |
+| **3** | Model Forward (Pure FP32 — Zero-Copy TensorRT) | 63.7 (63.0) ms | **96.1 ms** (`90.4` peak) (**1.15x**) | **159.8** (191.0) ms (**8.62x**) | `1072 MB` TRT (`153 MB` Torch) | `0.106111` |
 
 *(Baseline Train: `395.8 ms/batch`, `2.53 img/s`, `3000 MB` GPU memory)*
 
@@ -275,5 +276,101 @@ Preprocessing is down to **`54.1 ms`** (`median 52.6 ms`), with `97%` of the `6.
 - Persistent GPU scratch buffers in `ProjectionWorkspace` (`+148 MB` peak GPU memory during U-Net forward)
 - `--fmad=false` for `P @ [p, 1]` `float32` cancellation (only `89% → 91%` vs `>99.95%` from `KR @ (p - cam_pos)`)
 - Fusing `Resize(512, 512)` into the target view kernel (only `0.31 ms` total)
+
+</details>
+
+---
+
+## Step 3 — Model Forward (Pure FP32)
+
+### Removing Layout Permutes and Enabling cuDNN Autotuning
+
+Profiling the `110.9 ms` FP32 forward pass shows convolutions take `~72 ms` (`67%`) while memory-bound operations (`GroupNorm`, `GELU`, channel scaling, concatenations, residual adds) take `~36 ms` (`33%`), sitting `23.8 ms` above the `87.1 ms` FP32 compute ceiling (`445.8 GFLOP / 5.12 TFLOP/s`).
+
+Looking at [unet.py](../src/cvs/models/unet.py), every residual block transposes its entire 4D activation tensor to channels-last and back just to multiply by the 1D `gamma` vector (`(self.gamma * x.permute(0, 2, 3, 1)).permute(0, 3, 1, 2)`), forcing non-vectorized elementwise kernels, while cuDNN runs default heuristics instead of autotuning for our fixed `[1, 6, 512, 512]` shape.
+
+<table>
+<tr><th>Before</th><th>After</th></tr>
+<tr>
+<td>
+
+```python
+if self.gamma is not None:
+    x = (self.gamma * x.permute(0, 2, 3, 1))
+    x = x.permute(0, 3, 1, 2)
+
+with torch.no_grad():
+    out = model(x)
+```
+
+</td>
+<td>
+
+```python
+if self.gamma is not None:
+    x = x * self.gamma.view(1, -1, 1, 1)
+
+
+torch.backends.cudnn.benchmark = True
+with torch.inference_mode():
+    out = model(x)
+```
+
+</td>
+</tr>
+</table>
+
+Replacing the double transpose with contiguous channel broadcasting and enabling cuDNN autotuning cut forward latency from **`110.9 → 100.7 ms` (`-10.2 ms`, `4.43 TFLOP/s`, 86.5% of the FP32 ceiling)** with zero numerical change (`mean_abs = 0.0`).
+
+![PyTorch FP32 Eager Micro-Fixes](flamegraphs/step_3_1_fp32_eager.svg)
+
+### Zero-Copy TensorRT 11.5 FP32 Engine
+
+Even at `100.7 ms`, PyTorch still launches separate GPU kernels for each convolution, `GroupNorm`, `GELU`, `gamma` scale, and residual addition across all 9 residual blocks (`13.6 ms` above the `87.1 ms` FP32 ceiling).
+
+Exporting `CustomUNet` to a static strongly-typed ONNX graph and compiling it with TensorRT 11.5 ([export_trt.py](../src/cvs/deploy/export_trt.py), [trt_runner.py](../src/cvs/deploy/trt_runner.py)) fuses those elementwise epilogues and selects optimal Turing FP32 kernels, while binding PyTorch's CUDA tensor pointer directly via `set_tensor_address` and `execute_async_v3` avoids any CPU copy.
+
+<table>
+<tr><th>Before (PyTorch Eager)</th><th>After (Zero-Copy TensorRT 11.5 FP32)</th></tr>
+<tr>
+<td>
+
+```python
+# Separate PyTorch kernel launches per layer
+out = model(x)
+
+
+
+```
+
+</td>
+<td>
+
+```python
+# Direct GPU pointer binding, fused TensorRT plan
+ctx.set_tensor_address(in_name, x.data_ptr())
+ctx.set_tensor_address(out_name, out_buf.data_ptr())
+ctx.execute_async_v3(stream.cuda_stream)
+```
+
+</td>
+</tr>
+</table>
+
+Zero-copy TensorRT FP32 cut forward latency to **`96.1 ms` sustained (`90.4 ms` peak boost, `4.64–4.93 TFLOP/s` — 91–96% of the RTX 2060's `5.12 TFLOP/s` FP32 ceiling)** with exact numerical agreement (`mean_abs = 2e-7`, 260-view Val L1 identical to 8 decimal places: **`0.10611112`**).
+
+![Zero-Copy TensorRT 11.5 FP32](flamegraphs/step_3_3_trt_fp32.svg)
+
+### Reaching the FP32 Hardware Ceiling
+
+The roofline plot below confirms both GPU stages have now hit their precision-preserving limits on this RTX 2060: custom CUDA projection jumped `16.5x` up and right (`0.27 → 8.0 FLOP/byte`, `106.8 → 6.5 ms`, 97% hidden behind transfers), and TensorRT FP32 pushed `CustomUNet` to **91–96% of the empirical FP32 roof (`5.12 TFLOP/s`, `87.1 ms` floor)**. Going faster from here requires either **reducing precision** (FP16 Tensor Cores at `21.3 TFLOP/s` / `20.9 ms` floor, or INT8 Tensor Cores) or **compact point-cloud encoding** (`uint24` / `fp16` in preprocessing).
+
+![RTX 2060 GPU Roofline](roofline.svg)
+
+<details>
+<summary>Tried &amp; Ruled Out (Pure FP32)</summary>
+
+- `channels_last` memory format in FP32 (`118.9 ms` vs `108.3 ms` — slower on Turing FP32 Winograd/GroupNorm kernels)
+- `torch.compile(mode="reduce-overhead")` in FP32 (`101.5 ms` vs `100.7 ms` eager — cut PyTorch activation VRAM `651 → 287 MB`, but did not beat cuDNN FP32 conv latency)
 
 </details>

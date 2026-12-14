@@ -28,8 +28,7 @@ def train_epoch(
         trg = trg.to(device)
 
         optimizer.zero_grad()
-        output = model(x)
-        loss = criterion(output, trg)
+        loss = criterion(model(x), trg)
         loss.backward()
         optimizer.step()
 
@@ -40,26 +39,20 @@ def train_epoch(
     return total_loss / max(sample_count, 1)
 
 
-def validate(
-    model: nn.Module,
-    loader: DataLoader,
-    device: torch.device,
-    max_batches: int | None = None,
-) -> float:
+def validate(model: nn.Module, loader: DataLoader, device: torch.device, max_batches: int | None = None) -> float:
     """Compute exact pixel-weighted mean L1 loss over ``loader``."""
     model.eval()
     criterion = nn.L1Loss(reduction="sum")
     total_error = 0.0
     total_elements = 0
 
-    with torch.no_grad():
+    with torch.inference_mode():
         for i, (x, trg) in enumerate(loader):
             if max_batches is not None and i >= max_batches:
                 break
             x = x.to(device)
             trg = trg.to(device)
-            output = model(x)
-            total_error += criterion(output, trg).item()
+            total_error += criterion(model(x), trg).item()
             total_elements += trg.numel()
 
     return total_error / max(total_elements, 1)
@@ -123,14 +116,7 @@ def train_and_log_model(
 
         if best_val_loss is None or val_loss < best_val_loss:
             best_val_loss = val_loss
-            save_checkpoint(
-                path=checkpoint_path,
-                epoch=epoch,
-                model=model,
-                optimizer=optimizer,
-                train_loss=train_loss,
-                val_loss=val_loss,
-            )
+            save_checkpoint(checkpoint_path, epoch, model, optimizer, train_loss, val_loss)
             print(f"  [Checkpoint] Saved new best model ({val_loss:.5f}) -> {checkpoint_path}")
 
     return best_val_loss

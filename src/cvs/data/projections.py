@@ -14,6 +14,9 @@ from torchcodec.decoders import decode_image  # pyright: ignore[reportPrivateImp
 from cvs.config import CACHE_DIR, CAMERA_NAMES, make_default_transforms
 from cvs.kernels import get_lidar_proj_ext
 
+CameraView = tuple[str, str, int, int, int]
+CameraSpec = tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, list[CameraView], int]
+
 
 class ProjectionWorkspace:
     """Caller-owned reusable pinned host buffers, CUDA copy stream, and decode thread pool."""
@@ -32,15 +35,13 @@ class ProjectionWorkspace:
         self.copy_stream = torch.cuda.Stream(device=device) if device.type == "cuda" else None
 
         if device.type == "cuda":
-            self.pinned_xyz = [
-                torch.empty((3, chunk_size), dtype=torch.float32, pin_memory=True)
-                for _ in range(2)
-            ]
-            self.pinned_xyz_np = [t.numpy() for t in self.pinned_xyz]
-            self._pinned_imgs = torch.empty(max_img_bytes, dtype=torch.uint8, pin_memory=True)
-            self._pinned_intensity = torch.empty(
-                max_points_hint, dtype=torch.uint8, pin_memory=True
-            )
+            with torch.inference_mode(False):
+                self.pinned_xyz = [
+                    torch.empty((3, chunk_size), dtype=torch.float32, pin_memory=True) for _ in range(2)
+                ]
+                self.pinned_xyz_np = [t.numpy() for t in self.pinned_xyz]
+                self._pinned_imgs = torch.empty(max_img_bytes, dtype=torch.uint8, pin_memory=True)
+                self._pinned_intensity = torch.empty(max_points_hint, dtype=torch.uint8, pin_memory=True)
             self.h2d_ev = [torch.cuda.Event() for _ in range(2)]
             self.proj_ev = [torch.cuda.Event() for _ in range(2)]
             self.imgs_ev = torch.cuda.Event()
@@ -57,12 +58,14 @@ class ProjectionWorkspace:
 
     def ensure_pinned_imgs(self, n_bytes: int) -> torch.Tensor:
         if self._pinned_imgs is None or self._pinned_imgs.numel() < n_bytes:
-            self._pinned_imgs = torch.empty(n_bytes, dtype=torch.uint8, pin_memory=True)
+            with torch.inference_mode(False):
+                self._pinned_imgs = torch.empty(n_bytes, dtype=torch.uint8, pin_memory=True)
         return self._pinned_imgs[:n_bytes]
 
     def ensure_pinned_intensity(self, n_points: int) -> torch.Tensor:
         if self._pinned_intensity is None or self._pinned_intensity.numel() < n_points:
-            self._pinned_intensity = torch.empty(n_points, dtype=torch.uint8, pin_memory=True)
+            with torch.inference_mode(False):
+                self._pinned_intensity = torch.empty(n_points, dtype=torch.uint8, pin_memory=True)
         return self._pinned_intensity[:n_points]
 
     def close(self) -> None:
@@ -75,16 +78,8 @@ class ProjectionWorkspace:
         self.close()
 
 
-def read_lidar(
-    sample_path: Path,
-    cache_dir: Path | None = CACHE_DIR,
-) -> tuple[np.ndarray, np.ndarray, bool]:
-    """Read raw LiDAR arrays on CPU.
-
-    Returns ``(xyz, intensity, is_soa)`` where ``xyz`` is ``(3, N)`` float32
-    and ``intensity`` is ``(N,)`` uint8 when cached under ``Cached_images/<sample>/``,
-    or ``(N, 3)`` / ``(N,)`` float32 when falling back to ``input/lidar.npz``.
-    """
+def read_lidar(sample_path: Path, cache_dir: Path | None = CACHE_DIR) -> tuple[np.ndarray, np.ndarray, bool]:
+    """Read raw LiDAR arrays on CPU: cached SoA (3, N) float32 + (N,) uint8, or fallback .npz."""
     if cache_dir is not None:
         sample_cache = cache_dir / sample_path.name
         xyz_path = sample_cache / "xyz_soa.npy"
@@ -114,9 +109,7 @@ def lidar_to_device(
         intensity = torch.from_numpy(inten_w).to(device)
     else:
         xyz_T = torch.from_numpy(xyz_w).to(device, non_blocking=True).T.contiguous()
-        intensity = torch.from_numpy(inten_w).to(
-            device=device, dtype=torch.uint8, non_blocking=True
-        )
+        intensity = torch.from_numpy(inten_w).to(device=device, dtype=torch.uint8, non_blocking=True)
 
     colors = torch.zeros((xyz_T.size(1), 3), dtype=torch.uint8, device=device)
     return xyz_T, intensity, colors
@@ -126,24 +119,10 @@ def load_meta(sample_path: Path) -> dict:
     return json.loads((sample_path / "meta.json").read_text())
 
 
-def prepare_camera_spec(
-    meta: dict,
-    device: torch.device,
-) -> tuple[
-    torch.Tensor,
-    torch.Tensor,
-    torch.Tensor,
-    torch.Tensor,
-    list[tuple[str, str, int, int, int]],
-    int,
-]:
+def prepare_camera_spec(meta: dict, device: torch.device) -> CameraSpec:
     """Compute cancellation-free projection matrices on CPU and pack layout for all 13 views."""
     trg_cam: str = meta["target_camera"]
-    view_list: list[tuple[str, str]] = (
-        [("t0", c) for c in CAMERA_NAMES]
-        + [("t1", c) for c in CAMERA_NAMES]
-        + [("target", trg_cam)]
-    )
+    view_list = [("t0", c) for c in CAMERA_NAMES] + [("t1", c) for c in CAMERA_NAMES] + [("target", trg_cam)]
 
     n_views = len(view_list)
     Ks = np.zeros((n_views, 3, 3), dtype=np.float32)
@@ -151,7 +130,7 @@ def prepare_camera_spec(
     widths_np = np.empty(n_views, dtype=np.int32)
     heights_np = np.empty(n_views, dtype=np.int32)
     offsets_np = np.empty(n_views, dtype=np.int32)
-    views: list[tuple[str, str, int, int, int]] = []
+    views: list[CameraView] = []
     offset = 0
 
     for idx, (ts, cam) in enumerate(view_list):
@@ -175,9 +154,7 @@ def prepare_camera_spec(
     P_np = np.ascontiguousarray(np.concatenate([KR, cam_pos], axis=1).reshape(n_views, 3, 4))
 
     P_all = torch.from_numpy(P_np).to(device, non_blocking=True)
-    wh_off = torch.from_numpy(np.stack([widths_np, heights_np, offsets_np], axis=0)).to(
-        device, non_blocking=True
-    )
+    wh_off = torch.from_numpy(np.stack([widths_np, heights_np, offsets_np], axis=0)).to(device, non_blocking=True)
     return P_all, wh_off[0], wh_off[1], wh_off[2], views, offset
 
 
@@ -247,15 +224,11 @@ def build_lidar_projections(
 
         compute_stream = torch.cuda.current_stream(device)
         copy_stream = ws.copy_stream
-        assert copy_stream is not None
-        assert ws.imgs_ev is not None and ws.inten_ev is not None
+        assert copy_stream is not None and ws.imgs_ev is not None and ws.inten_ev is not None
 
         if is_soa:
             chunk_size = ws.chunk_size
-            gpu_xyz = [
-                torch.empty((3, chunk_size), dtype=torch.float32, device=device)
-                for _ in range(2)
-            ]
+            gpu_xyz = [torch.empty((3, chunk_size), dtype=torch.float32, device=device) for _ in range(2)]
             with torch.cuda.nvtx.range("stream_project_zbuf"):
                 for k, start in enumerate(range(0, n_points, chunk_size)):
                     slot = k & 1
@@ -270,24 +243,13 @@ def build_lidar_projections(
                         if c_len == chunk_size:
                             gpu_xyz[slot].copy_(ws.pinned_xyz[slot], non_blocking=True)
                         else:
-                            gpu_xyz[slot][:, :c_len].copy_(
-                                ws.pinned_xyz[slot][:, :c_len], non_blocking=True
-                            )
+                            gpu_xyz[slot][:, :c_len].copy_(ws.pinned_xyz[slot][:, :c_len], non_blocking=True)
                         ws.h2d_ev[slot].record(copy_stream)
                     compute_stream.wait_event(ws.h2d_ev[slot])
-                    ext.project_zbuffers_into(
-                        gpu_xyz[slot][:, :c_len],
-                        P_all,
-                        widths,
-                        heights,
-                        offsets,
-                        zbuf,
-                        start,
-                    )
+                    ext.project_zbuffers_into(gpu_xyz[slot][:, :c_len], P_all, widths, heights, offsets, zbuf, start)
                     ws.proj_ev[slot].record(compute_stream)
             del gpu_xyz
 
-            # Start batched 12-image H2D + colorize first so intensity CPU copy overlaps with image DMA
             for fut in img_futures:
                 fut.result()
             gpu_imgs = torch.empty(total_img_bytes, dtype=torch.uint8, device=device)
@@ -298,9 +260,7 @@ def build_lidar_projections(
 
             with torch.cuda.nvtx.range("assign_colors"):
                 compute_stream.wait_event(ws.imgs_ev)
-                ext.colorize_all_from_zbuf(
-                    zbuf, zbuf_offsets_12, gpu_imgs, img_byte_offsets, img_pixels, colors
-                )
+                ext.colorize_all_from_zbuf(zbuf, zbuf_offsets_12, gpu_imgs, img_byte_offsets, img_pixels, colors)
 
             pinned_inten = ws.ensure_pinned_intensity(n_points)
             np.copyto(pinned_inten.numpy(), intensity_np)
@@ -313,9 +273,7 @@ def build_lidar_projections(
             intensity = gpu_inten
         else:
             xyz_T = torch.from_numpy(xyz_np).to(device, non_blocking=True).T.contiguous()
-            intensity = torch.from_numpy(intensity_np).to(
-                device=device, dtype=torch.uint8, non_blocking=True
-            )
+            intensity = torch.from_numpy(intensity_np).to(device=device, dtype=torch.uint8, non_blocking=True)
             ext.project_zbuffers_into(xyz_T, P_all, widths, heights, offsets, zbuf, 0)
             del xyz_T
             for fut in img_futures:
@@ -327,9 +285,7 @@ def build_lidar_projections(
                 ws.imgs_ev.record(copy_stream)
             with torch.cuda.nvtx.range("assign_colors"):
                 compute_stream.wait_event(ws.imgs_ev)
-                ext.colorize_all_from_zbuf(
-                    zbuf, zbuf_offsets_12, gpu_imgs, img_byte_offsets, img_pixels, colors
-                )
+                ext.colorize_all_from_zbuf(zbuf, zbuf_offsets_12, gpu_imgs, img_byte_offsets, img_pixels, colors)
 
         if cache_sample_path is None:
             _ts, _cam, w, h, cam_offset = views[12]

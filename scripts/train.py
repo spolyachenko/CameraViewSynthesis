@@ -9,13 +9,7 @@ from torch.utils.tensorboard import SummaryWriter
 
 os.environ.setdefault("TMPDIR", "/tmp")
 
-from cvs.config import (
-    CACHE_DIR,
-    DEFAULT_CHECKPOINT,
-    RUNS_DIR,
-    TRAIN_DIR,
-    make_default_transforms,
-)
+from cvs.config import CACHE_DIR, DEFAULT_CHECKPOINT, RUNS_DIR, TRAIN_DIR, make_default_transforms
 from cvs.data.dataset import LidarImgDataset, preprocess_dataset, train_val_split
 from cvs.engine.trainer import resume_checkpoint, train_and_log_model
 from cvs.models.unet import CustomUNet
@@ -42,24 +36,12 @@ def main() -> None:
     transforms = make_default_transforms()
     if not args.skip_preprocess:
         print("Checking cache / preprocessing dataset...")
-        n = preprocess_dataset(
-            train_dir=TRAIN_DIR,
-            cache_dir=CACHE_DIR,
-            transforms=transforms,
-            device=device,
-        )
+        n = preprocess_dataset(train_dir=TRAIN_DIR, cache_dir=CACHE_DIR, transforms=transforms, device=device)
         print(f"Preprocessing done ({n} new samples cached).")
 
-    dataset = LidarImgDataset(
-        sample_path=TRAIN_DIR,
-        cache_path=CACHE_DIR,
-        transforms=transforms,
-    )
+    dataset = LidarImgDataset(sample_path=TRAIN_DIR, cache_path=CACHE_DIR, transforms=transforms)
     train_loader, val_loader = train_val_split(
-        dataset,
-        seed=args.seed,
-        batch_size=args.batch_size,
-        num_workers=args.num_workers,
+        dataset, seed=args.seed, batch_size=args.batch_size, num_workers=args.num_workers
     )
     print(f"DataLoaders ready: train={len(train_loader)} batches, val={len(val_loader)} batches")
 
@@ -70,9 +52,7 @@ def main() -> None:
     start_epoch = 0
     best_val_loss = None
     if args.checkpoint.exists():
-        start_epoch, best_val_loss = resume_checkpoint(
-            args.checkpoint, model, optimizer, device=device
-        )
+        start_epoch, best_val_loss = resume_checkpoint(args.checkpoint, model, optimizer, device=device)
         print(f"Resumed from {args.checkpoint} (epoch {start_epoch}, best val L1: {best_val_loss})")
 
     args.log_dir.mkdir(parents=True, exist_ok=True)

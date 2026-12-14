@@ -19,126 +19,164 @@
 <text x="62" y="62.0" fill="#9a9aae" font-size="11" text-anchor="end">1400 ms</text>
 <g>
 <title>0 Baseline — Forward: 109.66 ms</title>
-<rect x="143.7" y="352.9" width="96.0" height="25.1" fill="#3182bd" stroke="#141418" stroke-width="0.8"/>
+<rect x="113.8" y="352.9" width="96.0" height="25.1" fill="#3182bd" stroke="#141418" stroke-width="0.8"/>
 </g>
 <g>
 <title>0 Baseline — other/overhead: 12.66 ms</title>
-<rect x="143.7" y="350.0" width="96.0" height="2.9" fill="#8c8c96" stroke="#141418" stroke-width="0.8"/>
+<rect x="113.8" y="350.0" width="96.0" height="2.9" fill="#8c8c96" stroke="#141418" stroke-width="0.8"/>
 </g>
 <g>
 <title>0 Baseline — construct_view: 5.65 ms</title>
-<rect x="143.7" y="348.7" width="96.0" height="1.3" fill="#e31a1c" stroke="#141418" stroke-width="0.8"/>
+<rect x="113.8" y="348.7" width="96.0" height="1.3" fill="#e31a1c" stroke="#141418" stroke-width="0.8"/>
 </g>
 <g>
 <title>0 Baseline — assign_colors: 47.27 ms</title>
-<rect x="143.7" y="337.9" width="96.0" height="10.8" fill="#fed976" stroke="#141418" stroke-width="0.8"/>
+<rect x="113.8" y="337.9" width="96.0" height="10.8" fill="#fed976" stroke="#141418" stroke-width="0.8"/>
 </g>
 <g>
 <title>0 Baseline — decode_images: 45.74 ms</title>
-<rect x="143.7" y="327.5" width="96.0" height="10.5" fill="#fc4e2a" stroke="#141418" stroke-width="0.8"/>
+<rect x="113.8" y="327.5" width="96.0" height="10.5" fill="#fc4e2a" stroke="#141418" stroke-width="0.8"/>
 </g>
 <g>
 <title>0 Baseline — depth_maps: 129.23 ms</title>
-<rect x="143.7" y="298.0" width="96.0" height="29.5" fill="#fe9929" stroke="#141418" stroke-width="0.8"/>
+<rect x="113.8" y="298.0" width="96.0" height="29.5" fill="#fe9929" stroke="#141418" stroke-width="0.8"/>
 </g>
 <g>
 <title>0 Baseline — project: 141.80 ms</title>
-<rect x="143.7" y="265.5" width="96.0" height="32.4" fill="#feb24c" stroke="#141418" stroke-width="0.8"/>
+<rect x="113.8" y="265.5" width="96.0" height="32.4" fill="#feb24c" stroke="#141418" stroke-width="0.8"/>
 </g>
 <g>
 <title>0 Baseline — load_meta: 2.12 ms</title>
-<rect x="143.7" y="265.1" width="96.0" height="1.0" fill="#bd0026" stroke="#141418" stroke-width="0.8"/>
+<rect x="113.8" y="265.1" width="96.0" height="1.0" fill="#bd0026" stroke="#141418" stroke-width="0.8"/>
 </g>
 <g>
 <title>0 Baseline — h2d_lidar: 240.07 ms</title>
-<rect x="143.7" y="210.2" width="96.0" height="54.9" fill="#fd8d3c" stroke="#141418" stroke-width="0.8"/>
+<rect x="113.8" y="210.2" width="96.0" height="54.9" fill="#fd8d3c" stroke="#141418" stroke-width="0.8"/>
 </g>
 <g>
 <title>0 Baseline — load_lidar: 643.84 ms</title>
-<rect x="143.7" y="63.0" width="96.0" height="147.2" fill="#f03b20" stroke="#141418" stroke-width="0.8"/>
+<rect x="113.8" y="63.0" width="96.0" height="147.2" fill="#f03b20" stroke="#141418" stroke-width="0.8"/>
 </g>
-<text x="191.7" y="55.0" fill="#f0f0f5" font-size="11.5" font-weight="600" text-anchor="middle">1378 ms</text>
-<text x="191.7" y="398" fill="#e2e2ec" font-size="11.5" font-weight="600" text-anchor="middle">0 Baseline</text>
+<text x="161.8" y="55.0" fill="#f0f0f5" font-size="11.5" font-weight="600" text-anchor="middle">1378 ms</text>
+<text x="161.8" y="398" fill="#e2e2ec" font-size="11.5" font-weight="600" text-anchor="middle">0 Baseline</text>
 <g>
 <title>1 Host Preproc — Forward: 108.45 ms</title>
-<rect x="383.0" y="353.2" width="96.0" height="24.8" fill="#3182bd" stroke="#141418" stroke-width="0.8"/>
+<rect x="293.2" y="353.2" width="96.0" height="24.8" fill="#3182bd" stroke="#141418" stroke-width="0.8"/>
 </g>
 <g>
 <title>1 Host Preproc — other/overhead: 2.02 ms</title>
-<rect x="383.0" y="352.8" width="96.0" height="1.0" fill="#8c8c96" stroke="#141418" stroke-width="0.8"/>
+<rect x="293.2" y="352.8" width="96.0" height="1.0" fill="#8c8c96" stroke="#141418" stroke-width="0.8"/>
 </g>
 <g>
 <title>1 Host Preproc — construct_view: 1.31 ms</title>
-<rect x="383.0" y="352.5" width="96.0" height="1.0" fill="#e31a1c" stroke="#141418" stroke-width="0.8"/>
+<rect x="293.2" y="352.5" width="96.0" height="1.0" fill="#e31a1c" stroke="#141418" stroke-width="0.8"/>
 </g>
 <g>
 <title>1 Host Preproc — assign_colors: 16.19 ms</title>
-<rect x="383.0" y="348.7" width="96.0" height="3.7" fill="#fed976" stroke="#141418" stroke-width="0.8"/>
+<rect x="293.2" y="348.7" width="96.0" height="3.7" fill="#fed976" stroke="#141418" stroke-width="0.8"/>
 </g>
 <g>
 <title>1 Host Preproc — decode_images: 0.32 ms</title>
-<rect x="383.0" y="348.7" width="96.0" height="1.0" fill="#fc4e2a" stroke="#141418" stroke-width="0.8"/>
+<rect x="293.2" y="348.7" width="96.0" height="1.0" fill="#fc4e2a" stroke="#141418" stroke-width="0.8"/>
 </g>
 <g>
 <title>1 Host Preproc — depth_maps: 70.38 ms</title>
-<rect x="383.0" y="332.6" width="96.0" height="16.1" fill="#fe9929" stroke="#141418" stroke-width="0.8"/>
+<rect x="293.2" y="332.6" width="96.0" height="16.1" fill="#fe9929" stroke="#141418" stroke-width="0.8"/>
 </g>
 <g>
 <title>1 Host Preproc — project: 36.46 ms</title>
-<rect x="383.0" y="324.3" width="96.0" height="8.3" fill="#feb24c" stroke="#141418" stroke-width="0.8"/>
+<rect x="293.2" y="324.3" width="96.0" height="8.3" fill="#feb24c" stroke="#141418" stroke-width="0.8"/>
 </g>
 <g>
 <title>1 Host Preproc — load_meta: 0.62 ms</title>
-<rect x="383.0" y="324.1" width="96.0" height="1.0" fill="#bd0026" stroke="#141418" stroke-width="0.8"/>
+<rect x="293.2" y="324.1" width="96.0" height="1.0" fill="#bd0026" stroke="#141418" stroke-width="0.8"/>
 </g>
 <g>
 <title>1 Host Preproc — h2d_lidar: 31.47 ms</title>
-<rect x="383.0" y="316.9" width="96.0" height="7.2" fill="#fd8d3c" stroke="#141418" stroke-width="0.8"/>
+<rect x="293.2" y="316.9" width="96.0" height="7.2" fill="#fd8d3c" stroke="#141418" stroke-width="0.8"/>
 </g>
 <g>
 <title>1 Host Preproc — load_lidar: 10.56 ms</title>
-<rect x="383.0" y="314.5" width="96.0" height="2.4" fill="#f03b20" stroke="#141418" stroke-width="0.8"/>
+<rect x="293.2" y="314.5" width="96.0" height="2.4" fill="#f03b20" stroke="#141418" stroke-width="0.8"/>
 </g>
-<text x="431.0" y="306.5" fill="#f0f0f5" font-size="11.5" font-weight="600" text-anchor="middle">278 ms (4.96x)</text>
-<text x="431.0" y="398" fill="#e2e2ec" font-size="11.5" font-weight="600" text-anchor="middle">1 Host Preproc</text>
+<text x="341.2" y="306.5" fill="#f0f0f5" font-size="11.5" font-weight="600" text-anchor="middle">278 ms (4.96x)</text>
+<text x="341.2" y="398" fill="#e2e2ec" font-size="11.5" font-weight="600" text-anchor="middle">1 Host Preproc</text>
 <g>
 <title>2 CUDA Kernels — Forward: 110.87 ms</title>
-<rect x="622.3" y="352.7" width="96.0" height="25.3" fill="#3182bd" stroke="#141418" stroke-width="0.8"/>
+<rect x="472.8" y="352.7" width="96.0" height="25.3" fill="#3182bd" stroke="#141418" stroke-width="0.8"/>
 </g>
 <g>
 <title>2 CUDA Kernels — other/overhead: 7.75 ms</title>
-<rect x="622.3" y="350.9" width="96.0" height="1.8" fill="#8c8c96" stroke="#141418" stroke-width="0.8"/>
+<rect x="472.8" y="350.9" width="96.0" height="1.8" fill="#8c8c96" stroke="#141418" stroke-width="0.8"/>
 </g>
 <g>
 <title>2 CUDA Kernels — construct_view: 0.80 ms</title>
-<rect x="622.3" y="350.7" width="96.0" height="1.0" fill="#e31a1c" stroke="#141418" stroke-width="0.8"/>
+<rect x="472.8" y="350.7" width="96.0" height="1.0" fill="#e31a1c" stroke="#141418" stroke-width="0.8"/>
 </g>
 <g>
 <title>2 CUDA Kernels — assign_colors: 7.61 ms</title>
-<rect x="622.3" y="349.0" width="96.0" height="1.7" fill="#fed976" stroke="#141418" stroke-width="0.8"/>
+<rect x="472.8" y="349.0" width="96.0" height="1.7" fill="#fed976" stroke="#141418" stroke-width="0.8"/>
 </g>
 <g>
 <title>2 CUDA Kernels — decode_images: 0.43 ms</title>
-<rect x="622.3" y="348.9" width="96.0" height="1.0" fill="#fc4e2a" stroke="#141418" stroke-width="0.8"/>
+<rect x="472.8" y="348.9" width="96.0" height="1.0" fill="#fc4e2a" stroke="#141418" stroke-width="0.8"/>
 </g>
 <g>
 <title>2 CUDA Kernels — project_zbuf: 0.18 ms</title>
-<rect x="622.3" y="348.8" width="96.0" height="1.0" fill="#20c997" stroke="#141418" stroke-width="0.8"/>
+<rect x="472.8" y="348.8" width="96.0" height="1.0" fill="#20c997" stroke="#141418" stroke-width="0.8"/>
 </g>
 <g>
 <title>2 CUDA Kernels — load_meta: 1.38 ms</title>
-<rect x="622.3" y="348.5" width="96.0" height="1.0" fill="#bd0026" stroke="#141418" stroke-width="0.8"/>
+<rect x="472.8" y="348.5" width="96.0" height="1.0" fill="#bd0026" stroke="#141418" stroke-width="0.8"/>
 </g>
 <g>
 <title>2 CUDA Kernels — h2d_lidar: 33.69 ms</title>
-<rect x="622.3" y="340.8" width="96.0" height="7.7" fill="#fd8d3c" stroke="#141418" stroke-width="0.8"/>
+<rect x="472.8" y="340.8" width="96.0" height="7.7" fill="#fd8d3c" stroke="#141418" stroke-width="0.8"/>
 </g>
 <g>
 <title>2 CUDA Kernels — load_lidar: 2.27 ms</title>
-<rect x="622.3" y="340.3" width="96.0" height="1.0" fill="#f03b20" stroke="#141418" stroke-width="0.8"/>
+<rect x="472.8" y="340.3" width="96.0" height="1.0" fill="#f03b20" stroke="#141418" stroke-width="0.8"/>
 </g>
-<text x="670.3" y="332.3" fill="#f0f0f5" font-size="11.5" font-weight="600" text-anchor="middle">165 ms (8.35x)</text>
-<text x="670.3" y="398" fill="#e2e2ec" font-size="11.5" font-weight="600" text-anchor="middle">2 CUDA Kernels</text>
+<text x="520.8" y="332.3" fill="#f0f0f5" font-size="11.5" font-weight="600" text-anchor="middle">165 ms (8.35x)</text>
+<text x="520.8" y="398" fill="#e2e2ec" font-size="11.5" font-weight="600" text-anchor="middle">2 CUDA Kernels</text>
+<g>
+<title>3 TRT FP32 Fwd — Forward: 96.13 ms</title>
+<rect x="652.2" y="356.0" width="96.0" height="22.0" fill="#3182bd" stroke="#141418" stroke-width="0.8"/>
+</g>
+<g>
+<title>3 TRT FP32 Fwd — other/overhead: 17.85 ms</title>
+<rect x="652.2" y="351.9" width="96.0" height="4.1" fill="#8c8c96" stroke="#141418" stroke-width="0.8"/>
+</g>
+<g>
+<title>3 TRT FP32 Fwd — construct_view: 0.76 ms</title>
+<rect x="652.2" y="351.8" width="96.0" height="1.0" fill="#e31a1c" stroke="#141418" stroke-width="0.8"/>
+</g>
+<g>
+<title>3 TRT FP32 Fwd — assign_colors: 7.05 ms</title>
+<rect x="652.2" y="350.2" width="96.0" height="1.6" fill="#fed976" stroke="#141418" stroke-width="0.8"/>
+</g>
+<g>
+<title>3 TRT FP32 Fwd — decode_images: 0.49 ms</title>
+<rect x="652.2" y="350.1" width="96.0" height="1.0" fill="#fc4e2a" stroke="#141418" stroke-width="0.8"/>
+</g>
+<g>
+<title>3 TRT FP32 Fwd — project_zbuf: 0.16 ms</title>
+<rect x="652.2" y="350.0" width="96.0" height="1.0" fill="#20c997" stroke="#141418" stroke-width="0.8"/>
+</g>
+<g>
+<title>3 TRT FP32 Fwd — load_meta: 1.15 ms</title>
+<rect x="652.2" y="349.8" width="96.0" height="1.0" fill="#bd0026" stroke="#141418" stroke-width="0.8"/>
+</g>
+<g>
+<title>3 TRT FP32 Fwd — h2d_lidar: 33.91 ms</title>
+<rect x="652.2" y="342.0" width="96.0" height="7.7" fill="#fd8d3c" stroke="#141418" stroke-width="0.8"/>
+</g>
+<g>
+<title>3 TRT FP32 Fwd — load_lidar: 2.34 ms</title>
+<rect x="652.2" y="341.5" width="96.0" height="1.0" fill="#f03b20" stroke="#141418" stroke-width="0.8"/>
+</g>
+<text x="700.2" y="333.5" fill="#f0f0f5" font-size="11.5" font-weight="600" text-anchor="middle">160 ms (8.62x)</text>
+<text x="700.2" y="398" fill="#e2e2ec" font-size="11.5" font-weight="600" text-anchor="middle">3 TRT FP32 Fwd</text>
 <rect x="812" y="56" width="12" height="12" fill="#f03b20" rx="2"/>
 <text x="830" y="66" fill="#d8d8e6" font-size="11.5">load_lidar</text>
 <rect x="812" y="80" width="12" height="12" fill="#fd8d3c" rx="2"/>

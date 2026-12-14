@@ -1,8 +1,8 @@
-#include <torch/extension.h>
-#include <cuda.h>
-#include <cuda_runtime.h>
 #include <c10/cuda/CUDAStream.h>
 #include <cstdint>
+#include <cuda.h>
+#include <cuda_runtime.h>
+#include <torch/extension.h>
 #include <vector>
 
 namespace {
@@ -38,10 +38,10 @@ __global__ void project_zbuffer_kernel(
     }
     __syncthreads();
 
+    const int64_t start = static_cast<int64_t>(blockIdx.x) * blockDim.x + threadIdx.x;
     const int64_t stride = static_cast<int64_t>(gridDim.x) * blockDim.x;
-    for (int64_t idx = static_cast<int64_t>(blockIdx.x) * blockDim.x + threadIdx.x;
-         idx < N;
-         idx += stride) {
+
+    for (int64_t idx = start; idx < N; idx += stride) {
         const float px = xs[idx];
         const float py = ys[idx];
         const float pz = zs[idx];
@@ -58,21 +58,20 @@ __global__ void project_zbuffer_kernel(
             if (!(z > 0.0f)) continue;
 
             const float inv_z = 1.0f / z;
-            const float u = (P[0] * dx + P[1] * dy + P[2] * dz) * inv_z;
             const int32_t w = sW[c];
+            const float u = (P[0] * dx + P[1] * dy + P[2] * dz) * inv_z;
             if (!(u >= 0.0f && u < static_cast<float>(w))) continue;
 
-            const float v = (P[3] * dx + P[4] * dy + P[5] * dz) * inv_z;
             const int32_t h = sH[c];
+            const float v = (P[3] * dx + P[4] * dy + P[5] * dz) * inv_z;
             if (!(v >= 0.0f && v < static_cast<float>(h))) continue;
 
             const int32_t xi = static_cast<int32_t>(u);
             const int32_t yi = static_cast<int32_t>(v);
             const int64_t pix = static_cast<int64_t>(sOff[c]) + static_cast<int64_t>(yi) * w + xi;
 
-            const unsigned long long packed =
-                (static_cast<unsigned long long>(__float_as_uint(z)) << 32) |
-                static_cast<unsigned long long>(global_idx);
+            const unsigned long long depth_bits = static_cast<unsigned long long>(__float_as_uint(z)) << 32;
+            const unsigned long long packed = depth_bits | static_cast<unsigned long long>(global_idx);
 
             if (packed < zbuf[pix]) {
                 atomicMin(&zbuf[pix], packed);
@@ -139,17 +138,18 @@ __global__ void construct_view_kernel(
 void reset_zbuf(torch::Tensor& zbuf) {
     TORCH_CHECK(zbuf.is_cuda() && zbuf.is_contiguous() && zbuf.dtype() == torch::kInt64,
                 "zbuf must be contiguous CUDA int64");
+
     cudaStream_t stream = c10::cuda::getCurrentCUDAStream();
     C10_CUDA_CHECK(cudaMemsetAsync(zbuf.data_ptr<int64_t>(), 0xFF, zbuf.nbytes(), stream));
 }
 
 void project_zbuffers_into(
-    const torch::Tensor& xyz_soa,   // (3, N) float32 CUDA (row-contiguous)
-    const torch::Tensor& P_all,     // (C, 3, 4) float32 CUDA
-    const torch::Tensor& widths,    // (C,) int32 CUDA
-    const torch::Tensor& heights,   // (C,) int32 CUDA
-    const torch::Tensor& offsets,   // (C,) int32 CUDA
-    torch::Tensor& zbuf,            // (total_pixels,) int64 CUDA
+    const torch::Tensor& xyz_soa,  // (3, N) float32 CUDA (row-contiguous)
+    const torch::Tensor& P_all,    // (C, 3, 4) float32 CUDA
+    const torch::Tensor& widths,   // (C,) int32 CUDA
+    const torch::Tensor& heights,  // (C,) int32 CUDA
+    const torch::Tensor& offsets,  // (C,) int32 CUDA
+    torch::Tensor& zbuf,           // (total_pixels,) int64 CUDA
     int64_t point_offset
 ) {
     TORCH_CHECK(xyz_soa.is_cuda() && xyz_soa.dim() == 2 && xyz_soa.size(0) == 3 && xyz_soa.stride(1) == 1,
@@ -158,12 +158,15 @@ void project_zbuffers_into(
                 "P_all must be contiguous CUDA float32 of shape (C, 3, 4)");
     TORCH_CHECK(zbuf.is_cuda() && zbuf.is_contiguous() && zbuf.dtype() == torch::kInt64,
                 "zbuf must be contiguous CUDA int64");
+
     const int32_t C = static_cast<int32_t>(P_all.size(0));
     TORCH_CHECK(C > 0 && C <= kMaxCams, "C must be in [1, 16]");
 
     const int64_t N = xyz_soa.size(1);
     const int64_t row_stride = xyz_soa.stride(0);
     const float* base = xyz_soa.data_ptr<float>();
+    auto* zbuf_ptr = reinterpret_cast<unsigned long long*>(zbuf.data_ptr<int64_t>());
+
     constexpr int threads = 256;
     const int blocks = static_cast<int>(std::min<int64_t>((N + threads - 1) / threads, 4096));
     cudaStream_t stream = c10::cuda::getCurrentCUDAStream();
@@ -176,7 +179,7 @@ void project_zbuffers_into(
         widths.data_ptr<int32_t>(),
         heights.data_ptr<int32_t>(),
         offsets.data_ptr<int32_t>(),
-        reinterpret_cast<unsigned long long*>(zbuf.data_ptr<int64_t>()),
+        zbuf_ptr,
         N,
         point_offset,
         C
@@ -210,13 +213,14 @@ void colorize_from_zbuf(
     TORCH_CHECK(colors.is_contiguous() && colors.dtype() == torch::kUInt8,
                 "colors must be contiguous CUDA uint8");
 
+    const auto* zbuf_ptr = reinterpret_cast<const unsigned long long*>(zbuf.data_ptr<int64_t>());
     const int32_t num_pixels = static_cast<int32_t>(img.size(1) * img.size(2));
     constexpr int threads = 256;
     const int blocks = (num_pixels + threads - 1) / threads;
     cudaStream_t stream = c10::cuda::getCurrentCUDAStream();
 
     colorize_from_zbuf_kernel<<<blocks, threads, 0, stream>>>(
-        reinterpret_cast<const unsigned long long*>(zbuf.data_ptr<int64_t>()) + offset,
+        zbuf_ptr + offset,
         img.data_ptr<uint8_t>(),
         colors.data_ptr<uint8_t>(),
         num_pixels
@@ -273,13 +277,14 @@ torch::Tensor construct_view_from_zbuf(
                 "intensity must be contiguous CUDA uint8");
 
     auto out = torch::empty({6, h, w}, zbuf.options().dtype(torch::kFloat32));
+    const auto* zbuf_ptr = reinterpret_cast<const unsigned long long*>(zbuf.data_ptr<int64_t>());
     const int32_t num_pixels = static_cast<int32_t>(h * w);
     constexpr int threads = 256;
     const int blocks = (num_pixels + threads - 1) / threads;
     cudaStream_t stream = c10::cuda::getCurrentCUDAStream();
 
     construct_view_kernel<<<blocks, threads, 0, stream>>>(
-        reinterpret_cast<const unsigned long long*>(zbuf.data_ptr<int64_t>()) + offset,
+        zbuf_ptr + offset,
         colors.data_ptr<uint8_t>(),
         intensity.data_ptr<uint8_t>(),
         out.data_ptr<float>(),
@@ -292,7 +297,7 @@ torch::Tensor construct_view_from_zbuf(
 PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
     m.def("reset_zbuf", &reset_zbuf, "Reset z-buffer via cudaMemsetAsync(0xFF)");
     m.def("project_zbuffers_into", &project_zbuffers_into, "Project chunk of SoA points into existing z-buffer");
-    m.def("project_zbuffers", &project_zbuffers, "Fused multi-camera LiDAR projection + 64-bit packed atomicMin z-buffer");
+    m.def("project_zbuffers", &project_zbuffers, "Fused multi-camera LiDAR projection + packed atomicMin z-buffer");
     m.def("colorize_from_zbuf", &colorize_from_zbuf, "Pixel-parallel uint8 color scatter from z-buffer");
     m.def("colorize_all_from_zbuf", &colorize_all_from_zbuf, "Batched sequential pixel-parallel uint8 color scatter");
     m.def("construct_view_from_zbuf", &construct_view_from_zbuf, "Single-pass 6-channel view construction from z-buffer");

@@ -33,13 +33,7 @@ def main() -> None:
 
     for sample_path in samples:
         save_path = args.save_dir / f"{sample_path.name}.png" if args.save_dir else None
-        visualize(
-            model=model,
-            sample_path=sample_path,
-            device=device,
-            transforms=transforms,
-            save_path=save_path,
-        )
+        visualize(model=model, sample_path=sample_path, device=device, transforms=transforms, save_path=save_path)
 
 
 if __name__ == "__main__":
