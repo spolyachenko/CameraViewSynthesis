@@ -20,6 +20,7 @@ import torch.nn as nn
 
 from cvs.config import (
     CACHE_DIR,
+    CAMERA_NAMES,
     DEFAULT_CHECKPOINT,
     REFERENCE_DIR,
     TEST_DIR,
@@ -72,6 +73,7 @@ def _profile_preproc_stages(
     transforms: nn.Sequential,
     lidar_cache_dir: Path | None = CACHE_DIR,
     workspace: ProjectionWorkspace | None = None,
+    fp16: bool = False,
 ) -> dict[str, float]:
     """Run one sample through the pipelined CUDA path and measure each stage in ms."""
     stages: dict[str, float] = {
@@ -98,91 +100,145 @@ def _profile_preproc_stages(
         sync()
         t0 = time.perf_counter()
         meta = load_meta(sample_path)
-        P_all, widths, heights, offsets, views, total_pixels = prepare_camera_spec(meta, device)
-        sync()
-        stages["load_meta"] += (time.perf_counter() - t0) * 1000.0
-
+        trg_cam: str = meta["target_camera"]
+        view_list = [("t0", c) for c in CAMERA_NAMES] + [("t1", c) for c in CAMERA_NAMES] + [("target", trg_cam)]
         zbuf_offsets_12: list[int] = []
         img_byte_offsets: list[int] = []
         img_pixels: list[int] = []
         total_img_bytes = 0
-        for _ts, _cam, w, h, cam_offset in views[:12]:
-            npix = w * h
-            zbuf_offsets_12.append(cam_offset)
-            img_byte_offsets.append(total_img_bytes)
-            img_pixels.append(npix)
-            total_img_bytes += 3 * npix
-
-        pinned_imgs = ws.ensure_pinned_imgs(total_img_bytes)
+        cam_off = 0
+        for idx, (_ts, cam) in enumerate(view_list):
+            intr = meta["intrinsics"][cam]
+            npix = int(intr["width"]) * int(intr["height"])
+            if idx < 12:
+                zbuf_offsets_12.append(cam_off)
+                img_byte_offsets.append(total_img_bytes)
+                img_pixels.append(npix)
+                total_img_bytes += 3 * npix
+            cam_off += npix
+        stages["load_meta"] += (time.perf_counter() - t0) * 1000.0
 
         t0 = time.perf_counter()
-        xyz_np, intensity_np, is_soa = read_lidar(sample_path, cache_dir=lidar_cache_dir)
-        n_points = int(xyz_np.shape[1] if is_soa else xyz_np.shape[0])
-        zbuf = torch.empty(total_pixels, dtype=torch.int64, device=device)
-        ext.reset_zbuf(zbuf)
-        colors = torch.zeros((n_points, 3), dtype=torch.uint8, device=device)
-        sync()
+        xyz_np, intensity_np, layout, origin = read_lidar(sample_path, cache_dir=lidar_cache_dir, prefer_fp16=fp16)
+        if layout == "f16_chunks":
+            n_points = int(xyz_np.size // 3)
+        elif layout == "soa_f32":
+            n_points = int(xyz_np.shape[1])
+        else:
+            n_points = int(xyz_np.shape[0])
         stages["load_lidar"] += (time.perf_counter() - t0) * 1000.0
 
+        pinned_imgs = ws.ensure_pinned_imgs(total_img_bytes)
+        pinned_imgs_np = pinned_imgs.numpy()
         t0 = time.perf_counter()
         img_futures = [
             ws.pool.submit(
                 _decode_into_pinned,
                 sample_path / "input" / ts / f"{cam}.jpg",
-                pinned_imgs[img_byte_offsets[i] : img_byte_offsets[i] + 3 * img_pixels[i]],
+                pinned_imgs_np[img_byte_offsets[i] : img_byte_offsets[i] + 3 * img_pixels[i]],
             )
-            for i, (ts, cam, _w, _h, _off) in enumerate(views[:12])
+            for i, (ts, cam) in enumerate(view_list[:12])
         ]
         stages["decode_images"] += (time.perf_counter() - t0) * 1000.0
 
+        t0 = time.perf_counter()
+        P_all, widths, heights, offsets, views, total_pixels = prepare_camera_spec(
+            meta, device, origin=origin, workspace=ws
+        )
+        zbuf = torch.empty(total_pixels, dtype=torch.int64, device=device)
+        ext.reset_zbuf(zbuf)
+        colors = torch.zeros(n_points, dtype=torch.int32, device=device)
+        sync()
+        stages["load_lidar"] += (time.perf_counter() - t0) * 1000.0
+
         compute_stream = torch.cuda.current_stream(device)
         copy_stream = ws.copy_stream
-        assert copy_stream is not None and ws.imgs_ev is not None and ws.inten_ev is not None
+        assert copy_stream is not None
+        assert len(ws.imgs_wave_ev) == 3 and ws.inten_ev is not None
 
         t0 = time.perf_counter()
-        chunk_size = ws.chunk_size
-        gpu_xyz = [torch.empty((3, chunk_size), dtype=torch.float32, device=device) for _ in range(2)]
         last_slot = 0
-        for k, start in enumerate(range(0, n_points, chunk_size)):
-            slot = k & 1
-            last_slot = slot
-            c_len = min(chunk_size, n_points - start)
-            if k >= 2:
-                ws.h2d_ev[slot].synchronize()
-            np.copyto(ws.pinned_xyz_np[slot][:, :c_len], xyz_np[:, start : start + c_len])
-            with torch.cuda.stream(copy_stream):
+        if layout == "f16_chunks":
+            chunk_size = ws.f16_chunk_size
+            gpu_xyz = [torch.empty(3 * chunk_size, dtype=torch.float16, device=device) for _ in range(2)]
+            for k, start in enumerate(range(0, n_points, chunk_size)):
+                slot = k & 1
+                last_slot = slot
+                c_len = min(chunk_size, n_points - start)
+                elems = 3 * c_len
                 if k >= 2:
-                    copy_stream.wait_event(ws.proj_ev[slot])
-                gpu_xyz[slot].record_stream(copy_stream)
-                if c_len == chunk_size:
-                    gpu_xyz[slot].copy_(ws.pinned_xyz[slot], non_blocking=True)
-                else:
-                    gpu_xyz[slot][:, :c_len].copy_(ws.pinned_xyz[slot][:, :c_len], non_blocking=True)
-                ws.h2d_ev[slot].record(copy_stream)
-            compute_stream.wait_event(ws.h2d_ev[slot])
-            ext.project_zbuffers_into(gpu_xyz[slot][:, :c_len], P_all, widths, heights, offsets, zbuf, start)
-            ws.proj_ev[slot].record(compute_stream)
-        ws.h2d_ev[last_slot].synchronize()
+                    ws.h2d_ev[slot].synchronize()
+                np.copyto(ws.pinned_xyz_f16_np[slot][:elems], xyz_np[3 * start : 3 * start + elems])
+                with torch.cuda.stream(copy_stream):
+                    if k >= 2:
+                        copy_stream.wait_event(ws.proj_ev[slot])
+                    gpu_xyz[slot].record_stream(copy_stream)
+                    gpu_xyz[slot][:elems].copy_(ws.pinned_xyz_f16[slot][:elems], non_blocking=True)
+                    ws.h2d_ev[slot].record(copy_stream)
+                compute_stream.wait_event(ws.h2d_ev[slot])
+                ext.project_zbuffers_into(
+                    gpu_xyz[slot][:elems].view(3, c_len), P_all, widths, heights, offsets, zbuf, start
+                )
+                ws.proj_ev[slot].record(compute_stream)
+            ws.h2d_ev[last_slot].synchronize()
+            del gpu_xyz
+        else:
+            chunk_size = ws.chunk_size
+            gpu_xyz_f32 = [torch.empty((3, chunk_size), dtype=torch.float32, device=device) for _ in range(2)]
+            for k, start in enumerate(range(0, n_points, chunk_size)):
+                slot = k & 1
+                last_slot = slot
+                c_len = min(chunk_size, n_points - start)
+                if k >= 2:
+                    ws.h2d_ev[slot].synchronize()
+                np.copyto(ws.pinned_xyz_np[slot][:, :c_len], xyz_np[:, start : start + c_len])
+                with torch.cuda.stream(copy_stream):
+                    if k >= 2:
+                        copy_stream.wait_event(ws.proj_ev[slot])
+                    gpu_xyz_f32[slot].record_stream(copy_stream)
+                    if c_len == chunk_size:
+                        gpu_xyz_f32[slot].copy_(ws.pinned_xyz[slot], non_blocking=True)
+                    else:
+                        gpu_xyz_f32[slot][:, :c_len].copy_(ws.pinned_xyz[slot][:, :c_len], non_blocking=True)
+                    ws.h2d_ev[slot].record(copy_stream)
+                compute_stream.wait_event(ws.h2d_ev[slot])
+                ext.project_zbuffers_into(gpu_xyz_f32[slot][:, :c_len], P_all, widths, heights, offsets, zbuf, start)
+                ws.proj_ev[slot].record(compute_stream)
+            ws.h2d_ev[last_slot].synchronize()
+            del gpu_xyz_f32
         stages["h2d_lidar"] += (time.perf_counter() - t0) * 1000.0
-        del gpu_xyz
 
         t0 = time.perf_counter()
         ws.proj_ev[last_slot].synchronize()
         stages["project_zbuf"] += (time.perf_counter() - t0) * 1000.0
 
         t0 = time.perf_counter()
-        for fut in img_futures:
+        for fut in img_futures[:4]:
             fut.result()
         stages["decode_images"] += (time.perf_counter() - t0) * 1000.0
 
         t0 = time.perf_counter()
         gpu_imgs = torch.empty(total_img_bytes, dtype=torch.uint8, device=device)
-        with torch.cuda.stream(copy_stream):
-            gpu_imgs.record_stream(copy_stream)
-            gpu_imgs.copy_(pinned_imgs, non_blocking=True)
-            ws.imgs_ev.record(copy_stream)
-        compute_stream.wait_event(ws.imgs_ev)
-        ext.colorize_all_from_zbuf(zbuf, zbuf_offsets_12, gpu_imgs, img_byte_offsets, img_pixels, colors)
+        for wave_idx, w_start in enumerate((0, 4, 8)):
+            if wave_idx > 0:
+                for fut in img_futures[w_start : w_start + 4]:
+                    fut.result()
+            b0 = img_byte_offsets[w_start]
+            b1 = img_byte_offsets[w_start + 3] + 3 * img_pixels[w_start + 3]
+            with torch.cuda.stream(copy_stream):
+                if wave_idx == 0:
+                    gpu_imgs.record_stream(copy_stream)
+                gpu_imgs[b0:b1].copy_(pinned_imgs[b0:b1], non_blocking=True)
+                ws.imgs_wave_ev[wave_idx].record(copy_stream)
+            compute_stream.wait_event(ws.imgs_wave_ev[wave_idx])
+            ext.colorize_all_from_zbuf(
+                zbuf,
+                zbuf_offsets_12[w_start : w_start + 4],
+                gpu_imgs,
+                img_byte_offsets[w_start : w_start + 4],
+                img_pixels[w_start : w_start + 4],
+                colors,
+            )
 
         pinned_inten = ws.ensure_pinned_intensity(n_points)
         np.copyto(pinned_inten.numpy(), intensity_np)
@@ -197,7 +253,7 @@ def _profile_preproc_stages(
 
         _ts, _cam, w, h, cam_offset = views[12]
         t0 = time.perf_counter()
-        raw = ext.construct_view_from_zbuf(zbuf, cam_offset, h, w, colors, gpu_inten)
+        raw = ext.construct_view_from_zbuf(zbuf, cam_offset, h, w, colors, gpu_inten, out_fp16=fp16)
         _ = transforms(raw)
         sync()
         stages["construct_view"] += (time.perf_counter() - t0) * 1000.0
@@ -257,6 +313,7 @@ def benchmark_inference(
     num_samples: int,
     warmup_samples: int,
     nvtx: bool,
+    fp16_preproc: bool = False,
 ) -> dict[str, Any]:
     sample_root = TEST_DIR if split == "test" else TRAIN_DIR
     samples = sorted(p for p in sample_root.iterdir() if p.is_dir())
@@ -267,7 +324,7 @@ def benchmark_inference(
     model.eval()
 
     print(
-        f"\n=== Inference Benchmark (split={split}, "
+        f"\n=== Inference Benchmark (split={split}, fp16_preproc={fp16_preproc}, "
         f"warmup={warmup_samples}, samples={num_samples}) ==="
     )
 
@@ -275,7 +332,7 @@ def benchmark_inference(
         with torch.inference_mode():
             for i in range(warmup_samples):
                 sample = samples[i % len(samples)]
-                x = build_lidar_projections(sample, device, transforms, workspace=ws)
+                x = build_lidar_projections(sample, device, transforms, workspace=ws, fp16=fp16_preproc)
                 assert x is not None
                 _ = model(x.unsqueeze(0))
 
@@ -299,7 +356,7 @@ def benchmark_inference(
                     torch.cuda.synchronize(device)
                 t0 = time.perf_counter()
 
-                x = build_lidar_projections(sample, device, transforms, workspace=ws)
+                x = build_lidar_projections(sample, device, transforms, workspace=ws, fp16=fp16_preproc)
                 assert x is not None
 
                 if device.type == "cuda":
@@ -329,7 +386,7 @@ def benchmark_inference(
             for i in range(num_samples):
                 sample = samples[i % len(samples)]
                 for k, v in _profile_preproc_stages(
-                    sample, device, transforms, workspace=ws
+                    sample, device, transforms, workspace=ws, fp16=fp16_preproc
                 ).items():
                     stage_totals.setdefault(k, []).append(v)
 
@@ -1026,12 +1083,13 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--checkpoint", type=Path, default=DEFAULT_CHECKPOINT)
     p.add_argument(
         "--backend",
-        choices=("fp32", "compile_fp32", "trt_fp32"),
+        choices=("fp32", "compile_fp32", "trt_fp32", "fp16", "compile_fp16", "trt_fp16"),
         default="fp32",
-        help="Model forward backend (all pure FP32, no precision reduction)",
+        help="Model forward backend",
     )
     p.add_argument("--engine", type=Path, default=None, help="TensorRT engine path for trt_* backends")
     p.add_argument("--cudnn-benchmark", action="store_true", help="Enable torch.backends.cudnn.benchmark")
+    p.add_argument("--fp16-preproc", action="store_true", help="Use chunked FP16 coordinates and FP16 target view")
     p.add_argument("--split", choices=("test", "train"), default="test")
     p.add_argument("--num-samples", type=int, default=15)
     p.add_argument("--warmup-samples", type=int, default=3)
@@ -1154,24 +1212,31 @@ def main() -> None:
                     }
                 )
         if args.roofline_unet:
-            unet_palette = ["#ffa94d", "#4dabf7", "#da77f2", "#69db7c"]
+            unet_palette = ["#ffa94d", "#4dabf7", "#69db7c", "#da77f2"]
             prev_unet_label = None
             for uidx, uitem in enumerate(args.roofline_unet):
                 ulabel, upath = uitem.split("=", 1)
                 urep = json.loads(Path(upath).read_text())
                 fwd_ms = float(urep["inference"]["forward"]["mean_ms"])
                 fwd_tflops = (unet_gflop / (fwd_ms / 1000.0)) / 1000.0
-                pct_fp32 = 100.0 * fwd_tflops / 5.12
+                is_fp16 = "fp16" in ulabel.lower()
+                ai_val = unet_ai * 2.0 if is_fp16 else unet_ai
+                if is_fp16:
+                    pct = 100.0 * fwd_tflops / 21.30
+                    note = f"{fwd_ms:.1f} ms | {fwd_tflops:.2f} TFLOP/s ({pct:.0f}% FP16 TC)"
+                else:
+                    pct = 100.0 * fwd_tflops / 5.12
+                    note = f"{fwd_ms:.1f} ms | {fwd_tflops:.2f} TFLOP/s ({pct:.0f}% FP32)"
                 pt_label = f"CustomUNet ({ulabel})"
                 pts.append(
                     {
                         "label": pt_label,
-                        "ai": unet_ai,
+                        "ai": ai_val,
                         "tflops": fwd_tflops,
                         "color": unet_palette[uidx % len(unet_palette)],
-                        "note": f"{fwd_ms:.1f} ms | {fwd_tflops:.2f} TFLOP/s ({pct_fp32:.0f}% FP32)",
+                        "note": note,
                         "dx": -12,
-                        "dy": 22 if uidx == 0 else -16,
+                        "dy": 20 if uidx == 0 else (-16 if uidx == 1 else -12),
                         "from_label": prev_unet_label,
                     }
                 )
@@ -1196,15 +1261,19 @@ def main() -> None:
     if args.mode in ("inference", "validate", "all"):
         if args.cudnn_benchmark and device.type == "cuda":
             torch.backends.cudnn.benchmark = True
-        if args.backend == "trt_fp32":
+        if args.backend in ("trt_fp32", "trt_fp16"):
             if args.engine is None:
-                raise ValueError("--backend trt_fp32 requires --engine <path.engine>")
+                raise ValueError(f"--backend {args.backend} requires --engine <path.engine>")
             from cvs.deploy import ZeroCopyTensorRTPredictor
 
             model = ZeroCopyTensorRTPredictor(args.engine, device=device)
         else:
+            from cvs.models.unet import prepare_fp16_model
+
             model = load_checkpoint(args.checkpoint, device=device)
-            if args.backend == "compile_fp32":
+            if args.backend in ("fp16", "compile_fp16"):
+                model = prepare_fp16_model(model, scale=16.0, channels_last=True)
+            if args.backend in ("compile_fp32", "compile_fp16"):
                 model = torch.compile(model, mode="reduce-overhead")
 
     if args.mode in ("inference", "all"):
@@ -1216,6 +1285,7 @@ def main() -> None:
             num_samples=args.num_samples,
             warmup_samples=args.warmup_samples,
             nvtx=args.nvtx,
+            fp16_preproc=args.fp16_preproc,
         )
 
     if args.mode in ("train", "all"):

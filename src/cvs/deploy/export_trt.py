@@ -14,26 +14,40 @@ def export_onnx(
     model: nn.Module,
     onnx_path: Path | str,
     input_shape: tuple[int, int, int, int] = (1, 6, 512, 512),
-    opset: int = 19,
+    input_dtype: torch.dtype = torch.float32,
+    opset: int = 21,
+    dynamo: bool = True,
 ) -> Path:
     """Export ``model`` to a static-shape ONNX graph for TensorRT compilation."""
     onnx_path = Path(onnx_path)
     onnx_path.parent.mkdir(parents=True, exist_ok=True)
     device = next(model.parameters()).device
     model.eval()
-    dummy = torch.randn(input_shape, dtype=torch.float32, device=device)
+    dummy = torch.randn(input_shape, dtype=input_dtype, device=device)
 
     with torch.inference_mode():
-        torch.onnx.export(
-            model,
-            (dummy,),
-            str(onnx_path),
-            input_names=["input"],
-            output_names=["output"],
-            opset_version=opset,
-            do_constant_folding=True,
-            dynamo=False,
-        )
+        if dynamo:
+            torch.onnx.export(
+                model,
+                (dummy,),
+                str(onnx_path),
+                input_names=["input"],
+                output_names=["output"],
+                opset_version=opset,
+                dynamo=True,
+                external_data=False,
+            )
+        else:
+            torch.onnx.export(
+                model,
+                (dummy,),
+                str(onnx_path),
+                input_names=["input"],
+                output_names=["output"],
+                opset_version=opset,
+                do_constant_folding=True,
+                dynamo=False,
+            )
     return onnx_path
 
 
@@ -41,6 +55,7 @@ def build_trt_engine(
     onnx_path: Path | str,
     engine_path: Path | str,
     workspace_gb: float = 2.0,
+    opt_level: int = 3,
     verbose: bool = False,
 ) -> Path:
     """Compile an ONNX model into a strongly-typed TensorRT 11.5 serialized engine."""
@@ -61,6 +76,7 @@ def build_trt_engine(
 
     config = builder.create_builder_config()
     config.set_memory_pool_limit(trt.MemoryPoolType.WORKSPACE, int(workspace_gb * (1 << 30)))
+    config.builder_optimization_level = opt_level
 
     t0 = time.perf_counter()
     serialized = builder.build_serialized_network(network, config)

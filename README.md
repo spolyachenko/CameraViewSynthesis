@@ -16,7 +16,7 @@ A PyTorch-based novel camera view synthesis project that reconstructs dense RGB 
 
 ## Overview
 
-For each sample, the projection pipeline (`cvs.data.projections`) projects ~3.5M LiDAR points into 12 surrounding input camera views (`t0` and `t1` × 6 cameras) to colorize the point cloud, then re-projects it into the target camera pose to produce a **6-channel `512×512` input tensor**:
+For each sample, the projection pipeline (`cvs.data.projections`) projects ~8.65M LiDAR points (mean across test scenes) into 12 surrounding input camera views (`t0` and `t1` × 6 cameras) to colorize the point cloud, then re-projects it into the target camera pose to produce a **6-channel `512×512` input tensor**:
 
 1. **RGB sampled projection** (`ch 0..2`)
 2. **Validity mask** (`ch 3`)
@@ -36,9 +36,10 @@ CameraViewSynthesis/
 │   ├── models/              # CustomUNet & checkpoint loading
 │   ├── engine/              # Training/validation loops & inference/visualization
 │   ├── kernels/             # Custom C++/CUDA projection kernels
-│   └── deploy/              # Quantization, ONNX export & TensorRT inference
+│   └── deploy/              # ONNX export & zero-copy TensorRT inference
 ├── scripts/
 │   ├── benchmark.py         # Unified inference/train/val benchmark & diffing CLI
+│   ├── build_engines.py     # Export ONNX & build FP32/FP16 TensorRT engines
 │   ├── train.py             # Training CLI
 │   ├── infer.py             # Inference & visualization CLI
 │   └── preprocess.py        # Cache builder CLI
@@ -71,10 +72,12 @@ Run the unified benchmark suite (inference stage breakdown, training speed/VRAM,
 .venv/bin/python scripts/benchmark.py --mode all --save artifacts/benchmarks/step_00_baseline.json
 ```
 
-Compare a new run against the baseline:
+Build the FP16 TensorRT engine and benchmark end-to-end FP16 inference:
 
 ```bash
-.venv/bin/python scripts/benchmark.py --mode inference --compare artifacts/benchmarks/step_00_baseline.json
+.venv/bin/python scripts/build_engines.py --precision fp16
+.venv/bin/python scripts/benchmark.py --mode inference --backend trt_fp16 \
+  --engine artifacts/models/unet_fp16.engine --fp16-preproc --compare artifacts/benchmarks/step_00_baseline.json
 ```
 
 Capture an Nsight Systems trace:

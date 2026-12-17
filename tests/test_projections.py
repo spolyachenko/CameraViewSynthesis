@@ -64,8 +64,8 @@ class TestProjections(unittest.TestCase):
         from cvs.data.projections import lidar_to_device, load_meta, prepare_camera_spec, read_lidar
         from cvs.kernels import get_lidar_proj_ext
 
-        xyz_np, inten_np, is_soa = read_lidar(self.sample0)
-        xyz_T, _, _ = lidar_to_device(xyz_np, inten_np, is_soa, self.device)
+        xyz_np, inten_np, layout, _origin = read_lidar(self.sample0)
+        xyz_T, _, _ = lidar_to_device(xyz_np, inten_np, layout, self.device)
         meta = load_meta(self.sample0)
         P_all, widths, heights, offsets, views, total_pixels = prepare_camera_spec(meta, self.device)
         ts, cam, w, h, off = views[12]
@@ -97,6 +97,13 @@ class TestProjections(unittest.TestCase):
 
         mask_match = (cuda_valid == valid64).float().mean().item()
         self.assertGreater(mask_match, 0.9995, f"fp64 raw mask match was only {mask_match * 100:.4f}%")
+
+    def test_fp16_preproc_invariants(self) -> None:
+        out_f16 = build_lidar_projections(self.sample0, device=self.device, transforms=self.transforms, fp16=True)
+        assert out_f16 is not None
+        self.assertEqual(tuple(out_f16.shape), (6, 512, 512))
+        self.assertEqual(out_f16.dtype, torch.float16)
+        self.assertTrue(torch.isfinite(out_f16).all())
 
 
 if __name__ == "__main__":
